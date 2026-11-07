@@ -185,3 +185,43 @@ func TestConfigLoadAcceptsValidEnv(t *testing.T) {
 		t.Fatalf("bootstrap_peers len=%d, want 2", len(cfg.BootstrapPeers))
 	}
 }
+
+func TestConfigSecurityDefaults(t *testing.T) {
+	cfg := config.Default()
+	if !cfg.SecurityEnabled {
+		t.Fatal("security_enabled must default to true")
+	}
+	if cfg.SecurityAEAD != "aes-gcm" {
+		t.Fatalf("security_aead=%q, want aes-gcm", cfg.SecurityAEAD)
+	}
+	if cfg.SecuritySessionReplay < 1 {
+		t.Fatalf("security_session_replay_lru=%d, want >= 1", cfg.SecuritySessionReplay)
+	}
+}
+
+func TestConfigValidateRejectsBadSecurity(t *testing.T) {
+	cases := []struct {
+		name   string
+		mutate func(*config.Config)
+	}{
+		{"security_disabled", func(c *config.Config) { c.SecurityEnabled = false }},
+		{"bad_aead", func(c *config.Config) { c.SecurityAEAD = "chacha20-poly1305" }},
+		{"zero_replay", func(c *config.Config) { c.SecuritySessionReplay = 0 }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := config.Default()
+			tc.mutate(&cfg)
+			if err := cfg.Validate(); err == nil {
+				t.Fatalf("expected error for %s", tc.name)
+			}
+		})
+	}
+}
+
+func TestConfigLoadRejectsInvalidEnvSecurity(t *testing.T) {
+	t.Setenv("SETI_SECURITY_ENABLED", "notabool")
+	if _, err := config.Load(""); err == nil {
+		t.Fatal("Load must reject invalid SETI_SECURITY_ENABLED")
+	}
+}

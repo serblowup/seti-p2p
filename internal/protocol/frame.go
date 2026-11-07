@@ -21,6 +21,10 @@ const (
 	TypeFindValueRequest  uint8 = 0x07
 	TypeFindValueResponse uint8 = 0x08
 
+	TypeAKEInit uint8 = 0x09
+	TypeAKEResp uint8 = 0x0A
+	TypeAKEFin  uint8 = 0x0B
+
 	TypeError uint8 = 0x7F
 )
 

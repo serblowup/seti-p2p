@@ -4,8 +4,9 @@
 
 Настоящий документ фиксирует формат кадра, набор типов сообщений, схемы
 payload, правила формирования `NodeID`, устройство таблицы маршрутизации
-Kademlia, алгоритм итеративного поиска узлов и хранение подписанных
-записей DHT, реализованные в проекте `seti-p2p` на этапах 1–3.
+Kademlia, алгоритм итеративного поиска узлов, хранение подписанных
+записей DHT и защищённый канал (AKE + AES-256-GCM), реализованные в
+проекте `seti-p2p` на этапах 1–4.
 
 Документ является **спецификацией реализации**: любое расхождение между
 этим текстом и кодом считается дефектом. Ссылки на модули даются явно:
@@ -29,6 +30,8 @@ Kademlia, алгоритм итеративного поиска узлов и �
 | **STORE** | Операция публикации `NodeRecord` на `R = 3` ближайших к ключу по XOR узлах |
 | **FIND_VALUE** | Операция поиска `NodeRecord` по DHT-ключу |
 | **LocalStored** | Флаг того, что владелец положил запись в свой `store` локально; не считается репликой, если владелец не в тройке ближайших по XOR |
+| **AKE** | Аутентифицированный обмен ключами: Ed25519 + X25519 + HKDF-SHA-256 |
+| **SecureConn** | Защищённое TCP-соединение: AES-256-GCM поверх AKE |
 
 В общей loopback/Docker bridge-сети все узлы IP-достижимы друг для друга.
 В этом случае схемы `star`, `ring`, `tree`, `multi-seed` являются
@@ -43,18 +46,27 @@ Kademlia, алгоритм итеративного поиска узлов и �
 Основной транспорт — **TCP**. UDP не используется.
 
 Клиент использует **одно TCP-соединение на один RPC**: открывает
-соединение, отправляет один кадр-запрос, дожидается одного кадра-ответа
-и закрывает соединение. Это упрощает освобождение ресурсов и корреляцию
-запроса и ответа, ценой дополнительного TCP-хендшейка на каждый RPC.
-В loopback-экспериментах эта цена пренебрежимо мала.
+соединение, выполняет `AKE`, отправляет один кадр-запрос, дожидается
+одного кадра-ответа и закрывает соединение. Это упрощает освобождение
+ресурсов и корреляцию запроса и ответа.
 
-**Сервер** читает кадры в цикле и способен обработать несколько RPC
-в одном соединении. Текущий `RPCClient` этим не пользуется, но такая
-возможность заложена в `handleConn` и пригодится на этапах 4–5, когда
-появится долгоживущий защищённый канал.
+**Сервер** принимает соединение, выполняет `AKE`, затем читает кадры
+в цикле и способен обработать несколько RPC в одном соединении.
+
+С этапа 4 **любой** межузловой RPC проходит через `AKE` + `SecureConn`.
+Открытого режима нет: `Config.Validate` отвергает
+`security_enabled=false`.
+
+**DoS-устойчивость AKE.** До `security.ServerHandshake` сервер ставит
+`conn.SetDeadline(now + connect_timeout_ms)` и снимает его после
+успешного handshake. Молчащее TCP-соединение отваливается по
+таймауту, не занимая горутину в `io.ReadFull`. На клиенте
+`RPCClient.Call` оборачивает `ClientHandshake` в
+`context.WithTimeout(ctx, connect_timeout_ms)`. Покрыто
+`TestServerHandshakeTimeout`.
 
 Реализация: `internal/transport/conn.go`, `internal/transport/client.go`,
-`internal/node/node.go` (`handleConn`).
+`internal/security/`, `internal/node/node.go` (`handleConn`).
 
 ### 3.2. Таймауты
 
@@ -62,15 +74,13 @@ Kademlia, алгоритм итеративного поиска узлов и �
 
 | Параметр | Смысл | Значение по умолчанию |
 |---|---|---:|
-| `connect_timeout_ms` | установление TCP-соединения | 3000 |
+| `connect_timeout_ms` | установление TCP и AKE | 3000 |
 | `read_timeout_ms` | ожидание кадра при RPC | 5000 |
 | `ping_timeout_ms` | ожидание `PONG` | 5000 |
 | `write_timeout_ms` | запись кадра | 5000 |
 
 Каждое чтение кадра выполняется с `SetReadDeadline`, каждая запись —
-с `SetWriteDeadline` (`WriteFrameWithDeadline`). Бесконечное ожидание
-запрещено: если удалённый узел не отвечает или перестал читать, RPC
-завершается ошибкой, и код возвращает управление.
+с `SetWriteDeadline`. Бесконечное ожидание запрещено.
 
 ### 3.3. Ограничения
 
@@ -103,9 +113,8 @@ Kademlia, алгоритм итеративного поиска узлов и �
 изменения от фоновых публикаций. Покрыто `TestStopSavesFinalStoreState`.
 
 Отмена контекста без `Stop()` также закрывает listener и соединения
-через `watchCtx` (`<-ctx.Done()`, `ln.Close()`, `closeConns()`), но
-**не** вызывает `SaveToDisk()`. Для штатного завершения используется
-`Stop()`.
+через `watchCtx`, но **не** вызывает `SaveToDisk()`. Для штатного
+завершения используется `Stop()`.
 
 Проверяется `TestStopClosesActiveConnections`,
 `TestStopWaitsForHandlers`, `TestStopClosesManyActiveConnections`,
@@ -126,10 +135,10 @@ Kademlia, алгоритм итеративного поиска узлов и �
 |---:|---|---:|---|---|
 | 0 | `version` | 1 байт | uint8 | Версия протокола. Для версии 1 — `0x01` |
 | 1 | `type` | 1 байт | uint8 | Тип сообщения из §5 |
-| 2 | `flags` | 2 байта | uint16 | Признаки. На этапах 1–3 всегда `0` |
+| 2 | `flags` | 2 байта | uint16 | Признаки. На этапах 1–4 всегда `0` |
 | 4 | `request_id` | 16 байт | bytes | Идентификатор RPC; генерируется `crypto/rand` |
 | 20 | `payload_length` | 4 байта | uint32 | Длина payload в байтах, от 0 до `MAX_FRAME_PAYLOAD` |
-| 24 | `payload` | переменно | bytes | Сериализованные данные сообщения |
+| 24 | `payload` | переменно | bytes | Сериализованные данные сообщения либо ciphertext |
 
 Реализация: `internal/protocol/frame.go`.
 
@@ -141,7 +150,7 @@ Kademlia, алгоритм итеративного поиска узлов и �
   ошибкой, соединение закрывается.
 - Значение `version` должно совпадать с `PROTOCOL_VERSION` узла.
   Иначе кадр отклоняется с `ErrBadVersion`.
-- Поле `flags` на этапах 1–3 не интерпретируется; зарезервировано
+- Поле `flags` на этапах 1–4 не интерпретируется; зарезервировано
   под признаки ответа, ошибки и фрагментации на будущих этапах.
 
 ### 4.3. Корреляция RPC
@@ -165,10 +174,9 @@ Kademlia, алгоритм итеративного поиска узлов и �
 - запрос с типом, для которого нет обработчика.
 
 **При возможности** узел перед закрытием отправляет `ERROR` с тем же
-`request_id` через `WriteFrameWithDeadline` (ограничение времени записи,
-чтобы узел не завис на клиенте, переставшем читать). Отправка `ERROR`
-не производится, только если заголовок не может быть достоверно
-разобран или соединение уже разорвано.
+`request_id` через `SecureConn`. Отправка `ERROR` не производится, если
+заголовок не может быть достоверно разобран или соединение уже
+разорвано. Ошибки `AKE` приводят к закрытию соединения без `ERROR`.
 
 Код и сообщение ошибки не содержат стек вызовов, путей к файлам и
 закрытых ключей.
@@ -187,9 +195,12 @@ Kademlia, алгоритм итеративного поиска узлов и �
 | `0x06` | `STORE_RESPONSE` | ответ | Подтверждение или отклонение записи |
 | `0x07` | `FIND_VALUE_REQUEST` | запрос | Поиск `NodeRecord` по DHT-ключу |
 | `0x08` | `FIND_VALUE_RESPONSE` | ответ | Найденная запись либо ближайшие контакты |
+| `0x09` | `AKE_INIT` | клиент → сервер | Первое сообщение AKE |
+| `0x0A` | `AKE_RESP` | сервер → клиент | Ответ AKE с подписью транскрипта |
+| `0x0B` | `AKEFIN` | клиент → сервер | Подпись клиента над транскриптом |
 | `0x7F` | `ERROR` | ответ/уведомление | Ошибка протокола или обработки запроса |
 
-Коды `0x09–0x3F` резервируются для следующих этапов: `TUNNEL_BUILD`,
+Коды `0x0C–0x3F` резервируются для следующих этапов: `TUNNEL_BUILD`,
 `TUNNEL_DATA`, `APP_MESSAGE` и т. д. Изменение существующих кодов в
 версии 1 не допускается; введение новых типов возможно без повышения
 версии, поскольку получатель обязан отклонить неизвестный тип как
@@ -378,7 +389,42 @@ XOR-расстояния до цели. Контакт отправителя и
 инициатор игнорирует её, получатель заменяет на `contacts` и логирует
 `dropping invalid stored record`.
 
-#### 6.3.9. `ERROR`
+#### 6.3.9. `AKE_INIT`
+
+```json
+{
+  "initiator_node_id": "<32 байта>",
+  "initiator_identity_pub": "<DER SPKI>",
+  "initiator_ephemeral_pub": "<X25519 pub, 32 байта>",
+  "initiator_nonce": "<32 байта>",
+  "session_id": "<16 байт>"
+}
+```
+
+Передаётся открытым JSON: содержит только публичные поля (см. §16.7).
+
+#### 6.3.10. `AKE_RESP`
+
+```json
+{
+  "responder_node_id": "<32 байта>",
+  "responder_identity_pub": "<DER SPKI>",
+  "responder_ephemeral_pub": "<X25519 pub, 32 байта>",
+  "responder_nonce": "<32 байта>",
+  "session_id": "<16 байт>",
+  "signature": "<64 байта Ed25519 над транскриптом>"
+}
+```
+
+#### 6.3.11. `AKEFIN`
+
+```json
+{
+  "signature": "<64 байта Ed25519 над транскриптом>"
+}
+```
+
+#### 6.3.12. `ERROR`
 
 ```json
 {
@@ -480,12 +526,15 @@ zero port), а также `tests/unit/netutil_test.go`
 
 ### 7.5. Ограничения модели идентичности
 
-Криптографическая **аутентификация удалённой стороны на уровне
-канала не выполняется**. Публичный ключ передаётся в составе
-`ContactWire` в открытом виде, а MITM-атака не исключается.
-Защищённый канал (TLS 1.3 с взаимной аутентификацией либо
-собственный AKE) — предмет этапа 4. Это ограничение явно
-фиксируется в отчёте.
+С этапа 4 межузловой канал защищён AKE (`internal/security/`):
+обе стороны доказывают владение Ed25519-ключом, из которого
+детерминированно выведен `NodeID`, и выводят общие ключи AES-256-GCM
+(см. §16.7). Открытый `ContactWire` внутри payload после `AKEFIN`
+защищён AEAD.
+
+Ограничения модели (анонимность, неограниченная Sybil, сокрытие
+таймингов, компрометация identity-ключа) описаны в
+`docs/Threat model.md` и §16.7.7.
 
 ### 7.6. Подпись `NodeRecord`
 
@@ -637,12 +686,14 @@ oldContact, err)`. Внутри используется `Bucket.TouchOrUpdate(c
 
 **Обработка `checkLRU` и `addressChanged`:**
 
-- `observeAsync` при `checkLRU=true` или `addressChanged=true` запускает
-  `go maintainBucket(...)` (см. §10.5).
-- `observeSync` при тех же условиях вызывает `maintainBucketBlocking(...)`
-  синхронно (для детерминизма тестов).
+- `observeAsync` при `checkLRU=true` или `addressChanged=true` берёт
+  слот в `lruCheckSem` (см. §10.5); при успешном захвате запускает
+  горутину, которая вызывает `doMaintain(...)` и отпускает слот; при
+  занятом семафоре возвращается без проверки и без создания горутины.
+- `observeSync` при тех же условиях вызывает `doMaintain(...)`
+  синхронно, без семафора (для детерминизма тестов).
 
-`maintainBucket` / `maintainBucketBlocking` вызывают `doMaintain`:
+`doMaintain`:
 
 - при `addressChanged=true` → `pingContact(c)`:
   - при `PONG` — `TouchVerified(c.NodeID, ...)`, новый адрес
@@ -659,8 +710,7 @@ oldContact, err)`. Внутри используется `Bucket.TouchOrUpdate(c
 `RoutingTable`.
 
 Реализация: `internal/routing/table.go`, `internal/routing/bucket.go`,
-`internal/node/node.go` (`observeAsync`, `observeSync`,
-`maintainBucket`, `maintainBucketBlocking`, `doMaintain`).
+`internal/node/node.go` (`observeAsync`, `observeSync`, `doMaintain`).
 
 Покрыто `TestObserveUpdatesContactAddress`,
 `TestObserveKeepsOldAddressIfNewUnreachable`,
@@ -674,22 +724,26 @@ oldContact, err)`. Внутри используется `Bucket.TouchOrUpdate(c
 
 `observeAsync` (вызывается из `handlePing`, `handleFindNode`,
 `handleStore`, `handleFindValue`, `bootstrapPing`, `node.Lookup`,
-`node.Get`) запускает `go maintainBucket(...)` только при
-`checkLRU=true` или `addressChanged=true`.
+`node.Get`) при `checkLRU=true` или `addressChanged=true` **берёт
+слот в `lruCheckSem` до создания горутины** (буферизованный канал
+ёмкости `MaxBackgroundLRUChecks=4`):
 
-`maintainBucket` захватывает слот в `lruCheckSem` (буферизованный
-канал ёмкости `MaxBackgroundLRUChecks=4`):
-
-- если слот свободен — захватывает, увеличивает `lruChecksInFlight`
-  (atomic), вызывает `doMaintain`, отпускает слот, уменьшает счётчик;
-- если семафор занят — возвращается без проверки: LRU сохраняется,
-  новый контакт `c` не добавляется, `addressChanged` не применяется.
+- если слот свободен — увеличивает `lruChecksInFlight` (atomic),
+  запускает `go func() { defer <-lruCheckSem; defer atomic--;
+  doMaintain(...) }()`;
+- если семафор занят — возвращается без проверки и **без создания
+  горутины**: LRU сохраняется, новый контакт `c` не добавляется,
+  `addressChanged` не применяется.
 
 Это соответствует Kademlia: при переполненном bucket и занятых
-проверках новый контакт отбрасывается. Счётчик `lruChecksInFlight`
-доступен через `Node.LRUChecksInFlight()` для тестов.
+проверках новый контакт отбрасывается, а при флуде `PING` горутины
+не создаются. Счётчик `lruChecksInFlight` доступен через
+`Node.LRUChecksInFlight()` для тестов.
 
-Покрыто `TestPingDoesNotBlockOnLRUCheck` (PING < 100 мс при мёртвом LRU),
+`observeSync` (используется `ObserveContact` в тестах) вызывает
+`doMaintain` без семафора, синхронно.
+
+Покрыто `TestPingDoesNotBlockOnLRUCheck` (PING < 200 мс при мёртвом LRU),
 `TestBackgroundLRUCheckLimited` (`maxInFlight ≤ 4`),
 `TestObservePromotesAliveLRUAsync`, `TestObserveReplacesDeadLRUAsync`.
 
@@ -724,7 +778,7 @@ listener'а), чтобы `pingContact` не завершался мгновен�
 | `node_id_bits` | int | `256` | Длина `NodeID`. Фиксировано `256` |
 | `k_bucket_size` | int | `3` | Ёмкость одного k-bucket |
 | `alpha` | int | `3` | Параллелизм итеративного lookup |
-| `connect_timeout_ms` | int | `3000` | Таймаут установления TCP |
+| `connect_timeout_ms` | int | `3000` | Таймаут установления TCP и AKE |
 | `read_timeout_ms` | int | `5000` | Таймаут чтения кадра |
 | `ping_timeout_ms` | int | `5000` | Таймаут `PONG` |
 | `write_timeout_ms` | int | `5000` | Таймаут записи кадра |
@@ -732,6 +786,9 @@ listener'а), чтобы `pingContact` не завершался мгновен�
 | `protocol_version` | uint8 | `1` | Версия протокола |
 | `log_level` | string | `"INFO"` | Уровень журналирования |
 | `ttl_seconds` | int | `180` | TTL записи DHT; переопубликование раз в `TTL/2` |
+| `security_enabled` | bool | `true` | Защищённый канал; `false` отклоняется `Validate` |
+| `security_aead` | string | `"aes-gcm"` | AEAD; других значений нет |
+| `security_session_replay_lru` | int | `1024` | Размер bounded LRU `session_id`, ≥ 1 |
 
 **Валидация.** `config.Load` вызывает `applyEnv`, который возвращает
 ошибку при любом нераспарсенном `SETI_*`:
@@ -740,7 +797,8 @@ listener'а), чтобы `pingContact` не завершался мгновен�
   `SETI_WRITE_TIMEOUT_MS=abc`;
 - `SETI_LISTEN_PORT=x` или `SETI_LISTEN_PORT=70000` (вне `0..65535`);
 - `SETI_BOOTSTRAP_PEERS` без порта (`127.0.0.1`) или с битым портом
-  (`127.0.0.1:abc`).
+  (`127.0.0.1:abc`);
+- `SETI_SECURITY_ENABLED=notabool`, `SETI_SECURITY_SESSION_REPLAY_LRU=abc`.
 
 Адреса в `SETI_BOOTSTRAP_PEERS` проходят через
 `netutil.ValidateHostPort`: поддерживаются IPv4, IPv6 в скобках,
@@ -756,12 +814,17 @@ RFC 1123 hostname; «почти IPv4» и мусор отклоняются.
 - `max_frame_payload ∈ (0, 65536]`;
 - `protocol_version == 1`;
 - `ttl_seconds >= 2`;
-- `bootstrap_peers[i].host` не пуст, `port != 0`.
+- `bootstrap_peers[i].host` не пуст, `port != 0`;
+- `security_enabled == true`;
+- `security_aead == "aes-gcm"`;
+- `security_session_replay_lru >= 1`.
 
-Параметры `k_bucket_size`, `alpha`, `ttl_seconds`, `write_timeout_ms`
-могут быть переопределены переменными окружения
-`SETI_K_BUCKET_SIZE`, `SETI_ALPHA`, `SETI_TTL_SECONDS`,
-`SETI_WRITE_TIMEOUT_MS` без правки JSON-конфигурации.
+Параметры `k_bucket_size`, `alpha`, `ttl_seconds`, `write_timeout_ms`,
+`security_enabled`, `security_aead`, `security_session_replay_lru`
+могут быть переопределены через `SETI_K_BUCKET_SIZE`, `SETI_ALPHA`,
+`SETI_TTL_SECONDS`, `SETI_WRITE_TIMEOUT_MS`, `SETI_SECURITY_ENABLED`,
+`SETI_SECURITY_AEAD`, `SETI_SECURITY_SESSION_REPLAY_LRU` без правки
+JSON-конфигурации.
 
 Готовые конфигурации для экспериментов генерируются скриптами
 `scripts/demo.sh`, `scripts/lookup.sh`,
@@ -776,7 +839,7 @@ RFC 1123 hostname; «почти IPv4» и мусор отклоняются.
 
 ### 12.1. Обработка запроса
 
-Получив `PING`, узел обязан:
+Получив `PING` (поверх `SecureConn`), узел обязан:
 
 1. Декодировать payload строго (§6.2).
 2. Проверить структуру контакта отправителя (§7.4).
@@ -901,7 +964,8 @@ lookup_node(target_node_id) -> LookupResult
 2. Кандидаты сортируются по возрастанию XOR-расстояния до цели.
 3. На каждой итерации выбираются до `ALPHA` ещё неопрошенных и
    не-`failed` кандидатов, ближайших к цели.
-4. Выбранным кандидатам параллельно отправляются `FIND_NODE_REQUEST`.
+4. Выбранным кандидатам параллельно отправляются `FIND_NODE_REQUEST`
+   через `SecureConn`.
 5. При успешном ответе `peer` помечается `responded`; контакты из
    ответа добавляются в `byID` (дубликаты по `NodeID` отбрасываются).
 6. При ошибке `peer` помечается `failed`.
@@ -977,15 +1041,16 @@ Seed-узел запускается с пустым `bootstrap_peers`. Это *
 1. Загрузку или создание identity-ключа и вычисление `NodeID`
    (с проверкой `pub`/`priv` при загрузке, §7.3).
 2. Установление TCP-соединения с хотя бы одним bootstrap-контактом.
-3. `PING` bootstrap-узлу.
-4. Проверку `PONG` (валидация `PONG`, §12.2: `FromWire`,
+3. `AKE` с bootstrap-узлом (§16.7).
+4. `PING` bootstrap-узлу через `SecureConn`.
+5. Проверку `PONG` (валидация `PONG`, §12.2: `FromWire`,
    `NodeID` не совпадает с self, эхо `PingTimestampMs`).
-5. Добавление подтверждённого bootstrap-контакта в таблицу
+6. Добавление подтверждённого bootstrap-контакта в таблицу
    маршрутизации через `observeAsync`.
-6. Итеративный `FIND_NODE` для **собственного** `NodeID` (self-lookup).
-7. Сохранение итогового состояния таблицы и журнала bootstrap-процесса.
+7. Итеративный `FIND_NODE` для **собственного** `NodeID` (self-lookup).
+8. Сохранение итогового состояния таблицы и журнала bootstrap-процесса.
 
-После шага 6 bootstrap-узел **не требуется** для дальнейших lookup:
+После шага 7 bootstrap-узел **не требуется** для дальнейших lookup:
 таблица заполнена и поиск идёт по ней.
 
 ### 15.3. Схемы начального подключения
@@ -1100,8 +1165,8 @@ buckets 2.70–2.95.
 3. `n.Lookup(ctx, key)` — до `k` ближайших к ключу узлов;
 4. `selectReplicasByXOR(lookupRes.Closest, R)` — до `R = 3` ближайших
    по XOR, **включая владельца, если он в тройке**;
-5. параллельные `STORE_REQUEST` выбранным репликам; для `self` в
-   тройке — `Acks++` только если локальный `Put` прошёл;
+5. параллельные `STORE_REQUEST` выбранным репликам через `SecureConn`;
+   для `self` в тройке — `Acks++` только если локальный `Put` прошёл;
 6. `Success = acks >= StoreAckThreshold` (`StoreAckThreshold = 2`);
 7. журнал `store put key=… replicas=… acks=… success=… local_stored=… duration=…ms stored_at=…`.
 
@@ -1276,16 +1341,126 @@ buckets 2.70–2.95.
 - разрешение конфликтов — по `sequence_number` на каждом хранителе
   отдельно (локальный last-writer-wins).
 
+### 16.7. AKE и защищённый кадр
+
+#### 16.7.1. Примитивы
+
+- Ed25519 — долговременная identity-подпись;
+- X25519 — эфемерный DH на сессию;
+- HKDF-SHA-256 — вывод ключей;
+- AES-256-GCM — AEAD.
+
+Реализация: `internal/security/`.
+
+#### 16.7.2. Типы кадров
+
+| Код | Имя | Направление |
+|---:|---|---|
+| `0x09` | `AKE_INIT` | клиент → сервер |
+| `0x0A` | `AKE_RESP` | сервер → клиент |
+| `0x0B` | `AKEFIN` | клиент → сервер |
+
+`AKE_INIT` и `AKE_RESP` передаются открытым JSON: они содержат
+только публичные поля (`NodeID`, DER SPKI, X25519 pubkey, nonce,
+`session_id`). Это соответствует модели угроз §2: нарушитель знает
+публичные параметры. Прикладной payload после `AKEFIN` передаётся
+только в AES-256-GCM.
+
+#### 16.7.3. Транскрипт
+
+Домен: `seti-p2p/ake`. Формат построчный, hex в нижнем регистре,
+`\n` после каждой строки:
+
+    seti-p2p/ake
+    initiator_node_id=<hex>
+    initiator_identity_pub=<hex DER SPKI>
+    initiator_ephemeral_pub=<hex X25519>
+    responder_node_id=<hex>
+    responder_identity_pub=<hex DER SPKI>
+    responder_ephemeral_pub=<hex X25519>
+    initiator_nonce=<hex 32>
+    responder_nonce=<hex 32>
+    session_id=<hex 16>
+
+Подпись Ed25519 — над `Transcript.Bytes()` без поля `signature`.
+Обе стороны подписывают один и тот же транскрипт.
+
+#### 16.7.4. Вывод ключей
+
+    ss   = X25519(epriv, epeer_pub)
+    prk  = HKDF-Extract(sha256, ss, salt=session_id)
+    th   = SHA-256(Transcript.Bytes())
+    k_i2r = HKDF-Expand(sha256, prk, "seti-p2p/ake i2r" || th, 32)
+    k_r2i = HKDF-Expand(sha256, prk, "seti-p2p/ake r2i" || th, 32)
+
+Ключи направлений раздельные; после `Close` зануляются.
+Покрыто `TestAKEHandshakeSuccess` (проверка `k_i2r ≠ k_r2i`),
+`TestTestVectors` (фиксированный `transcript_hash`).
+
+#### 16.7.5. Защищённый кадр
+
+- Payload шифруется AES-256-GCM.
+- Nonce (12 байт): `direction` (1 байт, `0x01` i2r / `0x02` r2i)
+  ‖ `0x00 0x00 0x00` (3 байта) ‖ `counter_be64` (8 байт).
+- AAD: первые 20 байт заголовка (`version`, `type`, `flags`,
+  `request_id`); `payload_length` в AAD не входит, но длина
+  ciphertext проверяется на `MAX_FRAME_PAYLOAD` до чтения.
+- Получатель ожидает ровно следующий `counter` на направление.
+  Повтор с тем же `counter` даёт другой nonce и отвергается AEAD
+  (ошибка `security: aead open failed`). Исчерпание счётчика
+  (`counter == 2^64-1`) отвергается и в `Seal`, и в `Open`
+  (`security: counter exhausted`). Покрыто
+  `TestSecureConnReplayRejected`, `TestSessionCounterExhausted`.
+- Bounded LRU `session_id` на сервере
+  (`security_session_replay_lru`, по умолчанию 1024) отвергает
+  повтор `AKE_INIT` из завершённой сессии. Покрыто
+  `TestAKEReplayedSessionIDRejected`, `TestSessionReplayCache`.
+
+#### 16.7.6. DoS-устойчивость AKE
+
+- До `ServerHandshake` сервер ставит
+  `conn.SetDeadline(now + connect_timeout_ms)` и снимает его после
+  успешного handshake. Молчащее TCP-соединение отваливается по
+  таймауту, не занимая горутину в `io.ReadFull`.
+- `RPCClient.Call` оборачивает `ClientHandshake` в
+  `context.WithTimeout(ctx, connect_timeout_ms)`; клиент не ждёт
+  `AKE_RESP` бесконечно.
+
+Покрыто `TestServerHandshakeTimeout`.
+
+#### 16.7.7. Конфигурация
+
+- `security_enabled` — по умолчанию `true`; `false` отклоняется
+  `Validate` (открытого обхода нет);
+- `security_aead` — только `"aes-gcm"`;
+- `security_session_replay_lru` — размер bounded LRU, ≥ 1.
+
+Переопределение через env: `SETI_SECURITY_ENABLED`,
+`SETI_SECURITY_AEAD`, `SETI_SECURITY_SESSION_REPLAY_LRU`.
+
+#### 16.7.8. Ограничения
+
+- `AKE_INIT`/`AKE_RESP` открыты (публичные поля).
+- Компрометация identity-ключа позволяет выдать себя за узел в
+  будущих сессиях; прошлые сессии защищены эфемерными X25519.
+- Анонимность, устойчивость к неограниченной Sybil, сокрытие
+  размеров/таймингов не заявляются.
+- Полная модель угроз — `docs/Threat model.md`.
+
 ---
 
-## 17. Ограничения этапа 3
+## 17. Ограничения этапа 3 (снято на этапе 4)
 
-Следующие механизмы **не** реализованы на этапах 1–3 и не должны
-считаться частью протокола версии 1 в текущем состоянии:
+Механизмы, которых **не было** на этапах 1–3:
 
-- криптографическая аутентификация канала (TLS 1.3 с mutual auth либо
-  собственный AKE);
-- end-to-end шифрование прикладных данных;
+- криптографическая аутентификация канала (TLS 1.3 mutual auth либо
+  собственный AKE) — **реализовано на этапе 4** (§16.7);
+- end-to-end шифрование прикладных данных — **реализовано на
+  этапе 4**: прикладной payload отправителя шифруется ключом
+  `SecureConn` между отправителем и получателем.
+
+Остаются вне протокола версии 1 в текущем состоянии:
+
 - туннельная ретрансляция (`TUNNEL_BUILD`, `TUNNEL_DATA`, …);
 - прикладные сообщения и передача файлов;
 - защита от Sybil/Eclipse за пределами ограниченности k-bucket;
@@ -1293,14 +1468,14 @@ buckets 2.70–2.95.
 - глобальная согласованность записей (quorum, vector clock, anti-entropy);
 - NAT traversal.
 
-Эти пункты — предмет этапов 4–5 и расширений. Протокол
+Эти пункты — предмет этапа 5 и расширений. Протокол
 версии 1 спроектирован так, чтобы их добавление не требовало
 изменения формата кадра.
 
-**IPv6 поддерживается на этапах 1–3** (в скобках, `[::1]:9101`), но
-IPv4-mapped IPv6 (`::ffff:127.0.0.1`) нормализуется в IPv4. Это
-осознанно: один адрес — одно представление. Unbracketed IPv6
-(`::1:9101`) отклоняется.
+**IPv6 поддерживается** (в скобках, `[::1]:9101`), но IPv4-mapped
+IPv6 (`::ffff:127.0.0.1`) нормализуется в IPv4. Это осознанно: один
+адрес — одно представление. Unbracketed IPv6 (`::1:9101`)
+отклоняется.
 
 **`multi-seed` при `KILL_REPLICA=1`.** Жертвой может стать seed-узел
 (`node-02..node-04`), что одновременно является отказом seed и
@@ -1310,7 +1485,7 @@ IPv4-mapped IPv6 (`::ffff:127.0.0.1`) нормализуется в IPv4. Это
 
 ---
 
-## 18. Соответствие требованиям ТЗ этапов 1–3
+## 18. Соответствие требованиям ТЗ этапов 1–4
 
 | Требование ТЗ | Раздел документа |
 |---|---|
@@ -1318,6 +1493,7 @@ IPv4-mapped IPv6 (`::ffff:127.0.0.1`) нормализуется в IPv4. Это
 | `version`, `type`, `flags`, `request_id`, `payload_length` | §4.1 |
 | `MAX_FRAME_PAYLOAD` = 65536, проверка до выделения | §4.2 |
 | Типы `PING`, `PONG`, `FIND_NODE_*`, `STORE_*`, `FIND_VALUE_*`, `ERROR` | §5 |
+| Типы `AKE_INIT`, `AKE_RESP`, `AKEFIN` | §5, §16.7.2 |
 | Строгая сериализация payload | §6 |
 | Таймауты чтения и записи | §3.2 |
 | Учёт соединений и корректный `Stop()` | §3.4 |
@@ -1356,7 +1532,16 @@ IPv4-mapped IPv6 (`::ffff:127.0.0.1`) нормализуется в IPv4. Это
 | Переопубликование владельцем | §16.5 |
 | Псевдонимы с нормализацией | §16.6 |
 | `Stop()` сохраняет итоговое состояние | §3.4, §16.5 |
-| Ограничения этапа 3 (нет TLS, нет глобальной согласованности) | §7.5, §17 |
+| AKE: mutual auth, `NodeID ↔ pubkey` | §16.7.2, §16.7.3 |
+| AKE: транскрипт, вывод ключей | §16.7.3, §16.7.4 |
+| AEAD (AES-256-GCM), nonce, AAD | §16.7.5 |
+| Replay в текущей сессии | §16.7.5 |
+| Replay из завершённой сессии | §16.7.5 |
+| Исчерпание счётчика | §16.7.5 |
+| DoS-устойчивость AKE | §3.1, §16.7.6 |
+| Регрессия DHT через `SecureConn` | §3.1, §16.7.5 |
+| Конфигурация `security_*` | §11, §16.7.7 |
+| Ограничения модели | §7.5, §16.7.8, §17 |
 | IPv6 в скобках, IPv4-mapped нормализуется в IPv4 | §17 |
 | `multi-seed` при `KILL_REPLICA=1` — ограничение модели | §15.6, §17 |
 
@@ -1368,6 +1553,7 @@ IPv4-mapped IPv6 (`::ffff:127.0.0.1`) нормализуется в IPv4. Это
 |---|---|
 | Транспорт | `internal/transport/conn.go`, `internal/transport/client.go` |
 | Протокол | `internal/protocol/frame.go`, `internal/protocol/messages.go`, `internal/protocol/codec.go`, `internal/protocol/altcodecs.go` |
+| Безопасность | `internal/security/ake.go`, `internal/security/ake_io.go`, `internal/security/client.go`, `internal/security/secure_conn.go`, `internal/security/session.go`, `internal/security/transcript.go` |
 | Идентичность | `internal/identity/identity.go` |
 | Адреса | `internal/netutil/addr.go` |
 | Маршрутизация | `internal/routing/contact.go`, `internal/routing/distance.go`, `internal/routing/bucket.go`, `internal/routing/table.go` |
@@ -1377,5 +1563,5 @@ IPv4-mapped IPv6 (`::ffff:127.0.0.1`) нормализуется в IPv4. Это
 | Узел | `internal/node/node.go`, `internal/node/lookup.go`, `internal/node/store_handlers.go`, `internal/node/dht_ops.go`, `internal/node/republish.go`, `internal/node/alias.go` |
 | CLI | `cmd/node/main.go` |
 | Конфигурация | `internal/config/config.go` |
-| Сценарии | `scripts/demo.sh`, `scripts/lookup.sh`, `scripts/bench.sh`, `scripts/check_non_degenerate.sh`, `scripts/bootstrap_schemes.sh`, `scripts/compare_bootstrap_schemes.sh`, `scripts/store_experiment.sh` |
-| Документы | `docs/Architecture.md`, `docs/Node record.md`, `docs/Serialization comparison.md`, `docs/sprints/1.md`, `docs/sprints/2.md`, `docs/sprints/3.md` |
+| Сценарии | `scripts/demo.sh`, `scripts/lookup.sh`, `scripts/bench.sh`, `scripts/check_non_degenerate.sh`, `scripts/bootstrap_schemes.sh`, `scripts/compare_bootstrap_schemes.sh`, `scripts/store_experiment.sh`, `scripts/security_experiment.sh` |
+| Документы | `docs/Architecture.md`, `docs/Node record.md`, `docs/Threat model.md`, `docs/Serialization comparison.md`, `docs/sprints/1.md`, `docs/sprints/2.md`, `docs/sprints/3.md`, `docs/sprints/4.md` |

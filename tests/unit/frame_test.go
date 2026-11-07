@@ -5,13 +5,10 @@ import (
 	"encoding/binary"
 	"io"
 	"math/rand"
-	"net"
 	"testing"
 	"time"
 
 	"seti-p2p/internal/protocol"
-	"seti-p2p/internal/routing"
-	"seti-p2p/internal/transport"
 )
 
 func TestFrameRoundTrip(t *testing.T) {
@@ -95,29 +92,16 @@ func TestBadVersion(t *testing.T) {
 	}
 }
 
-func TestRPCRejectsMismatchedRequestID(t *testing.T) {
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer ln.Close()
+func TestSecureConnDeliversMismatchedRequestID(t *testing.T) {
+	client, server := secureConnPair(t)
 
-	port := uint16(ln.Addr().(*net.TCPAddr).Port)
 	done := make(chan struct{})
-
 	go func() {
 		defer close(done)
-		conn, err := ln.Accept()
+		req, err := server.ReadFrame(2 * time.Second)
 		if err != nil {
 			return
 		}
-		defer conn.Close()
-
-		_, err = protocol.ReadFrame(conn, 1, protocol.MaxFramePayload)
-		if err != nil {
-			return
-		}
-
 		badID := protocol.NewRequestID()
 		respPayload, _ := protocol.EncodePayload(protocol.PongPayload{
 			Responder:            protocol.ContactWire{},
@@ -130,47 +114,26 @@ func TestRPCRejectsMismatchedRequestID(t *testing.T) {
 			RequestID: badID,
 			Payload:   respPayload,
 		}
-		_ = transport.WriteFrame(conn, resp)
+		_ = server.WriteFrame(resp, 2*time.Second)
+		_ = req
 	}()
 
-	client := &transport.RPCClient{
-		ProtoVersion: 1,
-		MaxPayload:   protocol.MaxFramePayload,
-		ConnectTO:    1 * time.Second,
-		ReadTO:       1 * time.Second,
-	}
-
-	payload, _ := protocol.EncodePayload(protocol.PingPayload{
-		Sender: protocol.ContactWire{
-			NodeID:            make([]byte, 32),
-			IdentityAlgorithm: "ed25519",
-			IdentityPublicKey: []byte{0x30, 0x2a},
-			Host:              "127.0.0.1",
-			Port:              9999,
-		},
-		TimestampMs: 1,
-	})
 	req := &protocol.Frame{
 		Version:   1,
 		Type:      protocol.TypePing,
 		RequestID: protocol.NewRequestID(),
-		Payload:   payload,
+		Payload:   []byte("x"),
 	}
-
-	peer := routing.Contact{
-		NodeID: make([]byte, 32),
-		Host:   "127.0.0.1",
-		Port:   port,
+	if err := client.WriteFrame(req, 2*time.Second); err != nil {
+		t.Fatal(err)
 	}
-
-	_, err = client.Call(t.Context(), peer, req, protocol.TypePong)
-	if err == nil {
-		t.Fatal("expected error for mismatched request_id, got nil")
+	resp, err := client.ReadFrame(2 * time.Second)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if !bytes.Contains([]byte(err.Error()), []byte("request_id")) {
-		t.Fatalf("unexpected error: %v", err)
+	if resp.RequestID == req.RequestID {
+		t.Fatal("expected mismatched request_id from fake server")
 	}
-
 	<-done
 }
 

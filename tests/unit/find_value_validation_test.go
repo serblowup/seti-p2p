@@ -14,12 +14,15 @@ import (
 	"seti-p2p/internal/identity"
 	"seti-p2p/internal/protocol"
 	"seti-p2p/internal/routing"
+	"seti-p2p/internal/security"
 	"seti-p2p/internal/store"
 	"seti-p2p/internal/transport"
 )
 
 type fakeFindValueServer struct {
+	t        *testing.T
 	ln       net.Listener
+	priv     ed25519.PrivateKey
 	rec      *store.NodeRecord
 	key      []byte
 	selfWire protocol.ContactWire
@@ -32,7 +35,7 @@ func newFakeFindValueServer(t *testing.T, rec *store.NodeRecord, key []byte) *fa
 	if err != nil {
 		t.Fatal(err)
 	}
-	pub, _, err := ed25519.GenerateKey(rand.Reader)
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,7 +59,7 @@ func newFakeFindValueServer(t *testing.T, rec *store.NodeRecord, key []byte) *fa
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &fakeFindValueServer{ln: ln, rec: rec, key: key, selfWire: w, contact: c}
+	s := &fakeFindValueServer{t: t, ln: ln, priv: priv, rec: rec, key: key, selfWire: w, contact: c}
 	go s.serve()
 	t.Cleanup(func() { _ = ln.Close() })
 	return s
@@ -74,7 +77,14 @@ func (s *fakeFindValueServer) serve() {
 
 func (s *fakeFindValueServer) handle(conn net.Conn) {
 	defer conn.Close()
-	f, err := protocol.ReadFrame(conn, 1, protocol.MaxFramePayload)
+	hs, err := security.ServerHandshake(conn, s.priv, security.NewSessionReplayCache(16))
+	if err != nil {
+		return
+	}
+	sc := security.NewSecureConn(conn, hs.Session, false)
+	defer sc.Close()
+
+	f, err := sc.ReadFrame(2 * time.Second)
 	if err != nil {
 		return
 	}
@@ -99,7 +109,7 @@ func (s *fakeFindValueServer) handle(conn net.Conn) {
 		RequestID: f.RequestID,
 		Payload:   payload,
 	}
-	_ = transport.WriteFrame(conn, frame)
+	_ = sc.WriteFrame(frame, 2*time.Second)
 }
 
 func mkExpiredRecord(t *testing.T) (*store.NodeRecord, []byte) {
@@ -139,7 +149,7 @@ func TestFindValueRejectsExpiredRemoteRecord(t *testing.T) {
 	rec, key := mkExpiredRecord(t)
 	srv := newFakeFindValueServer(t, rec, key)
 
-	pub, _, err := ed25519.GenerateKey(rand.Reader)
+	pub, cliPriv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -169,6 +179,8 @@ func TestFindValueRejectsExpiredRemoteRecord(t *testing.T) {
 			MaxPayload:   protocol.MaxFramePayload,
 			ConnectTO:    time.Second,
 			ReadTO:       time.Second,
+			WriteTO:      time.Second,
+			Sec:          security.NewClient(cliPriv),
 		},
 		SelfWire:          selfWire,
 		LocalID:           nid,

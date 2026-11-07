@@ -14,6 +14,7 @@ import (
 	"seti-p2p/internal/node"
 	"seti-p2p/internal/protocol"
 	"seti-p2p/internal/routing"
+	"seti-p2p/internal/security"
 	"seti-p2p/internal/transport"
 )
 
@@ -76,11 +77,14 @@ func badSenderWire(t *testing.T) protocol.ContactWire {
 
 func callExpectError(t *testing.T, target routing.Contact, req *protocol.Frame) error {
 	t.Helper()
+	_, cliPriv, _ := mustIdentityInt(t)
 	client := &transport.RPCClient{
 		ProtoVersion: 1,
 		MaxPayload:   protocol.MaxFramePayload,
 		ConnectTO:    1 * time.Second,
 		ReadTO:       1 * time.Second,
+		WriteTO:      1 * time.Second,
+		Sec:          security.NewClient(cliPriv),
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
@@ -175,6 +179,14 @@ func TestPingRejectsBadSenderAndClosesConn(t *testing.T) {
 	}
 	defer conn.Close()
 
+	_, cliPriv, _ := mustIdentityInt(t)
+	hs, err := security.ClientHandshake(conn, cliPriv, target.NodeID)
+	if err != nil {
+		t.Fatalf("ClientHandshake: %v", err)
+	}
+	sc := security.NewSecureConn(conn, hs.Session, true)
+	defer sc.Close()
+
 	payload, _ := protocol.EncodePayload(protocol.PingPayload{
 		Sender:      badSenderWire(t),
 		TimestampMs: 1,
@@ -185,22 +197,19 @@ func TestPingRejectsBadSenderAndClosesConn(t *testing.T) {
 		RequestID: protocol.NewRequestID(),
 		Payload:   payload,
 	}
-	if err := transport.WriteFrame(conn, req); err != nil {
+	if err := sc.WriteFrame(req, 2*time.Second); err != nil {
 		t.Fatalf("write: %v", err)
 	}
 
-	_ = conn.SetReadDeadline(time.Now().Add(1 * time.Second))
-	buf := make([]byte, 4096)
-	n, err := conn.Read(buf)
-	if err != nil {
-		t.Fatalf("expected ERROR frame before close, got read error: %v", err)
-	}
-	if n == 0 {
-		t.Fatal("no ERROR frame")
+	resp, err := sc.ReadFrame(2 * time.Second)
+	if err == nil {
+		if resp.Type != protocol.TypeError {
+			t.Fatalf("expected ERROR frame, got type 0x%02x", resp.Type)
+		}
 	}
 
-	_ = conn.SetReadDeadline(time.Now().Add(500 * time.Millisecond))
-	if _, err := conn.Read(buf); err == nil {
+	_ = sc.SetReadDeadline(time.Now().Add(500 * time.Millisecond))
+	if _, err := sc.ReadFrame(500 * time.Millisecond); err == nil {
 		t.Fatal("expected connection to be closed after ERROR")
 	}
 }

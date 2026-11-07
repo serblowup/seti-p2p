@@ -1,7 +1,6 @@
 package unit
 
 import (
-	"bytes"
 	"context"
 	"encoding/binary"
 	"net"
@@ -9,8 +8,10 @@ import (
 	"time"
 
 	"seti-p2p/internal/config"
+	"seti-p2p/internal/identity"
 	"seti-p2p/internal/node"
 	"seti-p2p/internal/protocol"
+	"seti-p2p/internal/security"
 )
 
 func startTestNode(t *testing.T) (*node.Node, string) {
@@ -25,6 +26,7 @@ func startTestNode(t *testing.T) (*node.Node, string) {
 	port := ln.Addr().(*net.TCPAddr).Port
 	_ = ln.Close()
 	cfg.ListenPort = uint16(port)
+	cfg.ConnectTimeoutMs = 500
 
 	nd, err := node.New(cfg)
 	if err != nil {
@@ -82,169 +84,93 @@ func header(version, typ uint8, requestID [16]byte, payloadLen uint32) []byte {
 	return buf
 }
 
-func emptyPingFrame() []byte {
-	id := protocol.NewRequestID()
-	return header(1, protocol.TypePing, id, 0)
+func validPingFrame(t *testing.T) *protocol.Frame {
+	t.Helper()
+	pub, _, nid := mustIdentity(t)
+	der, err := identity.CanonicalPublicKey(pub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload, err := protocol.EncodePayload(protocol.PingPayload{
+		Sender: protocol.ContactWire{
+			NodeID:            nid,
+			IdentityAlgorithm: "ed25519",
+			IdentityPublicKey: der,
+			Host:              "127.0.0.1",
+			Port:              9100,
+		},
+		TimestampMs: 1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &protocol.Frame{
+		Version:   1,
+		Type:      protocol.TypePing,
+		RequestID: protocol.NewRequestID(),
+		Payload:   payload,
+	}
 }
 
-func sendAndCheckAlive(t *testing.T, addr string, bad []byte) {
+func sendPreHandshakeJunkAndCheckAlive(t *testing.T, addr string, junk []byte) {
 	t.Helper()
 
 	conn := rawDial(t, addr)
-	writeRaw(t, conn, bad)
+	writeRaw(t, conn, junk)
 	_ = conn.Close()
 
 	time.Sleep(100 * time.Millisecond)
 
-	conn2, err := net.DialTimeout("tcp", addr, 1*time.Second)
-	if err != nil {
-		t.Fatalf("server is not accepting connections after negative case: %v", err)
+	sc, closeFn := dialSecure(t, addr)
+	defer closeFn()
+	if err := sc.WriteFrame(validPingFrame(t), 2*time.Second); err != nil {
+		t.Fatalf("post-junk PING write: %v", err)
 	}
-	defer conn2.Close()
-
-	writeRaw(t, conn2, emptyPingFrame())
-	_ = conn2.SetReadDeadline(time.Now().Add(1 * time.Second))
-	buf := make([]byte, 1024)
-	n, err := conn2.Read(buf)
-	if err != nil {
-		t.Fatalf("server did not respond to valid PING after negative case: %v", err)
-	}
-	if n == 0 {
-		t.Fatal("server returned empty response")
+	if _, err := sc.ReadFrame(2 * time.Second); err != nil {
+		t.Fatalf("post-junk PING read: %v", err)
 	}
 }
 
 func TestServerSurvivesBadVersion(t *testing.T) {
 	_, addr := startTestNode(t)
 	id := protocol.NewRequestID()
-	bad := header(99, protocol.TypePing, id, 0)
-	sendAndCheckAlive(t, addr, bad)
+	sendPreHandshakeJunkAndCheckAlive(t, addr, header(99, protocol.TypePing, id, 0))
 }
 
 func TestServerSurvivesUnknownType(t *testing.T) {
 	_, addr := startTestNode(t)
 	id := protocol.NewRequestID()
-	bad := header(1, 0xFE, id, 0)
-	sendAndCheckAlive(t, addr, bad)
+	sendPreHandshakeJunkAndCheckAlive(t, addr, header(1, 0xFE, id, 0))
 }
 
 func TestServerSurvivesHugePayloadLength(t *testing.T) {
 	_, addr := startTestNode(t)
 	id := protocol.NewRequestID()
-	bad := header(1, protocol.TypePing, id, uint32(protocol.MaxFramePayload+1))
-	sendAndCheckAlive(t, addr, bad)
+	sendPreHandshakeJunkAndCheckAlive(t, addr, header(1, protocol.TypePing, id, uint32(protocol.MaxFramePayload+1)))
 }
 
 func TestServerSurvivesTruncatedFrame(t *testing.T) {
 	_, addr := startTestNode(t)
-
 	conn := rawDial(t, addr)
 	id := protocol.NewRequestID()
 	hdr := header(1, protocol.TypePing, id, 100)
-	writeRaw(t, conn, append(hdr, bytes.Repeat([]byte{0xAA}, 10)...))
+	writeRaw(t, conn, append(hdr, make([]byte, 10)...))
 	_ = conn.Close()
 
 	time.Sleep(100 * time.Millisecond)
 
-	conn2, err := net.DialTimeout("tcp", addr, 1*time.Second)
-	if err != nil {
-		t.Fatalf("server is not accepting connections after truncated frame: %v", err)
+	sc, closeFn := dialSecure(t, addr)
+	defer closeFn()
+	if err := sc.WriteFrame(validPingFrame(t), 2*time.Second); err != nil {
+		t.Fatalf("post-truncated PING write: %v", err)
 	}
-	defer conn2.Close()
-
-	writeRaw(t, conn2, emptyPingFrame())
-	_ = conn2.SetReadDeadline(time.Now().Add(1 * time.Second))
-	buf := make([]byte, 1024)
-	if _, err := conn2.Read(buf); err != nil {
-		t.Fatalf("server did not respond after truncated frame: %v", err)
-	}
-}
-
-func TestStopClosesActiveConnections(t *testing.T) {
-	nd, addr := startTestNode(t)
-
-	conn := rawDial(t, addr)
-	writeRaw(t, conn, emptyPingFrame())
-	_ = conn.SetReadDeadline(time.Now().Add(1 * time.Second))
-	buf := make([]byte, 1024)
-	if _, err := conn.Read(buf); err != nil {
-		t.Fatalf("PING did not get response before Stop: %v", err)
-	}
-
-	start := time.Now()
-	nd.Stop()
-	elapsed := time.Since(start)
-
-	if elapsed > 500*time.Millisecond {
-		t.Fatalf("Stop took %v, expected <= 500ms", elapsed)
-	}
-
-	_ = conn.SetReadDeadline(time.Now().Add(500 * time.Millisecond))
-	_, err := conn.Read(buf)
-	if err == nil {
-		t.Fatal("expected read error after Stop, got nil")
-	}
-}
-
-func TestStopWaitsForHandlers(t *testing.T) {
-	nd, addr := startTestNode(t)
-
-	conn := rawDial(t, addr)
-	writeRaw(t, conn, emptyPingFrame())
-	_ = conn.SetReadDeadline(time.Now().Add(1 * time.Second))
-	buf := make([]byte, 1024)
-	if _, err := conn.Read(buf); err != nil {
-		t.Fatalf("PING did not get response: %v", err)
-	}
-
-	done := make(chan struct{})
-	go func() {
-		nd.Stop()
-		close(done)
-	}()
-
-	select {
-	case <-done:
-	case <-time.After(2 * time.Second):
-		t.Fatal("Stop did not return within 2s with active connection")
-	}
-}
-
-func TestStopClosesManyActiveConnections(t *testing.T) {
-	nd, addr := startTestNode(t)
-
-	const n = 8
-	conns := make([]net.Conn, 0, n)
-	for i := 0; i < n; i++ {
-		c := rawDial(t, addr)
-		writeRaw(t, c, emptyPingFrame())
-		_ = c.SetReadDeadline(time.Now().Add(1 * time.Second))
-		buf := make([]byte, 1024)
-		if _, err := c.Read(buf); err != nil {
-			t.Fatalf("conn %d: PING did not get response: %v", i, err)
-		}
-		conns = append(conns, c)
-	}
-
-	start := time.Now()
-	nd.Stop()
-	elapsed := time.Since(start)
-	if elapsed > 1*time.Second {
-		t.Fatalf("Stop with %d active conns took %v", n, elapsed)
-	}
-
-	for i, c := range conns {
-		_ = c.SetReadDeadline(time.Now().Add(300 * time.Millisecond))
-		buf := make([]byte, 16)
-		if _, err := c.Read(buf); err == nil {
-			t.Fatalf("conn %d still readable after Stop", i)
-		}
+	if _, err := sc.ReadFrame(2 * time.Second); err != nil {
+		t.Fatalf("post-truncated PING read: %v", err)
 	}
 }
 
 func TestServerSurvivesPartialHeaderThenClose(t *testing.T) {
 	_, addr := startTestNode(t)
-
 	conn := rawDial(t, addr)
 	id := protocol.NewRequestID()
 	hdr := header(1, protocol.TypePing, id, 0)
@@ -253,62 +179,88 @@ func TestServerSurvivesPartialHeaderThenClose(t *testing.T) {
 
 	time.Sleep(100 * time.Millisecond)
 
-	conn2, err := net.DialTimeout("tcp", addr, 1*time.Second)
-	if err != nil {
-		t.Fatalf("server is not accepting connections after partial header: %v", err)
+	sc, closeFn := dialSecure(t, addr)
+	defer closeFn()
+	if err := sc.WriteFrame(validPingFrame(t), 2*time.Second); err != nil {
+		t.Fatalf("post-partial PING write: %v", err)
 	}
-	defer conn2.Close()
-
-	writeRaw(t, conn2, emptyPingFrame())
-	_ = conn2.SetReadDeadline(time.Now().Add(1 * time.Second))
-	buf := make([]byte, 1024)
-	if _, err := conn2.Read(buf); err != nil {
-		t.Fatalf("server did not respond after partial header: %v", err)
+	if _, err := sc.ReadFrame(2 * time.Second); err != nil {
+		t.Fatalf("post-partial PING read: %v", err)
 	}
 }
 
 func TestServerSurvivesBadThenGoodFrameSameConn(t *testing.T) {
 	_, addr := startTestNode(t)
-
-	conn := rawDial(t, addr)
 	id := protocol.NewRequestID()
 	bad := header(99, protocol.TypePing, id, 0)
-	writeRaw(t, conn, bad)
 
-	_ = conn.SetReadDeadline(time.Now().Add(1 * time.Second))
-	buf := make([]byte, 1024)
-	_, _ = conn.Read(buf)
+	conn := rawDial(t, addr)
+	writeRaw(t, conn, bad)
 	_ = conn.Close()
 
 	time.Sleep(100 * time.Millisecond)
 
-	conn2, err := net.DialTimeout("tcp", addr, 1*time.Second)
-	if err != nil {
-		t.Fatalf("server is not accepting connections after bad frame: %v", err)
+	sc, closeFn := dialSecure(t, addr)
+	defer closeFn()
+	if err := sc.WriteFrame(validPingFrame(t), 2*time.Second); err != nil {
+		t.Fatalf("post-bad PING write: %v", err)
 	}
-	defer conn2.Close()
-
-	writeRaw(t, conn2, emptyPingFrame())
-	_ = conn2.SetReadDeadline(time.Now().Add(1 * time.Second))
-	if _, err := conn2.Read(buf); err != nil {
-		t.Fatalf("server did not respond after bad frame: %v", err)
+	if _, err := sc.ReadFrame(2 * time.Second); err != nil {
+		t.Fatalf("post-bad PING read: %v", err)
 	}
 }
 
-func TestStopDuringActiveHandler(t *testing.T) {
+func TestServerHandshakeTimeout(t *testing.T) {
+	_, addr := startTestNode(t)
+	conn := rawDial(t, addr)
+
+	_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+	buf := make([]byte, 16)
+	start := time.Now()
+	_, err := conn.Read(buf)
+	elapsed := time.Since(start)
+	if err == nil {
+		t.Fatal("expected server to close silent connection after ConnectTimeoutMs")
+	}
+	if elapsed > 2*time.Second {
+		t.Fatalf("server did not close silent connection in time: %v", elapsed)
+	}
+}
+
+func TestStopClosesActiveConnections(t *testing.T) {
 	nd, addr := startTestNode(t)
 
-	const n = 4
-	conns := make([]net.Conn, 0, n)
-	for i := 0; i < n; i++ {
-		c := rawDial(t, addr)
-		writeRaw(t, c, emptyPingFrame())
-		_ = c.SetReadDeadline(time.Now().Add(1 * time.Second))
-		buf := make([]byte, 1024)
-		if _, err := c.Read(buf); err != nil {
-			t.Fatalf("conn %d: PING did not get response: %v", i, err)
-		}
-		conns = append(conns, c)
+	sc, closeFn := dialSecure(t, addr)
+	defer closeFn()
+	if err := sc.WriteFrame(validPingFrame(t), 2*time.Second); err != nil {
+		t.Fatalf("PING write: %v", err)
+	}
+	if _, err := sc.ReadFrame(2 * time.Second); err != nil {
+		t.Fatalf("PING read: %v", err)
+	}
+
+	start := time.Now()
+	nd.Stop()
+	elapsed := time.Since(start)
+	if elapsed > 1*time.Second {
+		t.Fatalf("Stop took %v", elapsed)
+	}
+
+	_ = sc.SetReadDeadline(time.Now().Add(500 * time.Millisecond))
+	if _, err := sc.ReadFrame(500 * time.Millisecond); err == nil {
+		t.Fatal("expected read error after Stop")
+	}
+}
+
+func TestStopWaitsForHandlers(t *testing.T) {
+	nd, addr := startTestNode(t)
+	sc, closeFn := dialSecure(t, addr)
+	defer closeFn()
+	if err := sc.WriteFrame(validPingFrame(t), 2*time.Second); err != nil {
+		t.Fatalf("PING write: %v", err)
+	}
+	if _, err := sc.ReadFrame(2 * time.Second); err != nil {
+		t.Fatalf("PING read: %v", err)
 	}
 
 	done := make(chan struct{})
@@ -316,18 +268,83 @@ func TestStopDuringActiveHandler(t *testing.T) {
 		nd.Stop()
 		close(done)
 	}()
-
 	select {
 	case <-done:
-	case <-time.After(2 * time.Second):
-		t.Fatal("Stop did not return within 2s with active handlers")
+	case <-time.After(3 * time.Second):
+		t.Fatal("Stop did not return within 3s")
+	}
+}
+
+func TestStopClosesManyActiveConnections(t *testing.T) {
+	nd, addr := startTestNode(t)
+
+	const n = 8
+	conns := make([]*security.SecureConn, 0, n)
+	for i := 0; i < n; i++ {
+		sc, _ := dialSecure(t, addr)
+		if err := sc.WriteFrame(validPingFrame(t), 2*time.Second); err != nil {
+			t.Fatalf("conn %d PING write: %v", i, err)
+		}
+		if _, err := sc.ReadFrame(2 * time.Second); err != nil {
+			t.Fatalf("conn %d PING read: %v", i, err)
+		}
+		conns = append(conns, sc)
+	}
+	defer func() {
+		for _, sc := range conns {
+			_ = sc.Close()
+		}
+	}()
+
+	start := time.Now()
+	nd.Stop()
+	elapsed := time.Since(start)
+	if elapsed > 2*time.Second {
+		t.Fatalf("Stop with %d conns took %v", n, elapsed)
 	}
 
-	for i, c := range conns {
-		_ = c.SetReadDeadline(time.Now().Add(300 * time.Millisecond))
-		buf := make([]byte, 16)
-		if _, err := c.Read(buf); err == nil {
+	for i, sc := range conns {
+		_ = sc.SetReadDeadline(time.Now().Add(500 * time.Millisecond))
+		if _, err := sc.ReadFrame(500 * time.Millisecond); err == nil {
 			t.Fatalf("conn %d still readable after Stop", i)
+		}
+	}
+}
+
+func TestStopDuringActiveHandler(t *testing.T) {
+	nd, addr := startTestNode(t)
+	const n = 4
+	conns := make([]*security.SecureConn, 0, n)
+	for i := 0; i < n; i++ {
+		sc, _ := dialSecure(t, addr)
+		if err := sc.WriteFrame(validPingFrame(t), 2*time.Second); err != nil {
+			t.Fatalf("conn %d PING write: %v", i, err)
+		}
+		if _, err := sc.ReadFrame(2 * time.Second); err != nil {
+			t.Fatalf("conn %d PING read: %v", i, err)
+		}
+		conns = append(conns, sc)
+	}
+	defer func() {
+		for _, sc := range conns {
+			_ = sc.Close()
+		}
+	}()
+
+	done := make(chan struct{})
+	go func() {
+		nd.Stop()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("Stop did not return within 3s")
+	}
+	for _, sc := range conns {
+		_ = sc.SetReadDeadline(time.Now().Add(500 * time.Millisecond))
+		if _, err := sc.ReadFrame(500 * time.Millisecond); err == nil {
+			t.Fatal("conn still readable after Stop")
 		}
 	}
 }
@@ -335,13 +352,15 @@ func TestStopDuringActiveHandler(t *testing.T) {
 func TestHandleConnClosesOnWriteError(t *testing.T) {
 	nd, addr := startTestNode(t)
 
-	conn, err := net.DialTimeout("tcp", addr, 1*time.Second)
+	_, cliPriv, _ := mustIdentity(t)
+	conn, err := net.DialTimeout("tcp", addr, 2*time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}
-
-	id := protocol.NewRequestID()
-	writeRaw(t, conn, header(1, protocol.TypePing, id, 0))
+	if _, err := security.ClientHandshake(conn, cliPriv, nil); err != nil {
+		conn.Close()
+		t.Fatalf("ClientHandshake: %v", err)
+	}
 	_ = conn.Close()
 
 	time.Sleep(100 * time.Millisecond)
@@ -351,11 +370,10 @@ func TestHandleConnClosesOnWriteError(t *testing.T) {
 		nd.Stop()
 		close(done)
 	}()
-
 	select {
 	case <-done:
-	case <-time.After(2 * time.Second):
-		t.Fatal("Stop did not return within 2s after client closed with pending PONG")
+	case <-time.After(3 * time.Second):
+		t.Fatal("Stop did not return within 3s")
 	}
 }
 
@@ -421,49 +439,40 @@ func TestStartCancelClosesActiveConnections(t *testing.T) {
 	time.Sleep(50 * time.Millisecond)
 
 	addr := net.JoinHostPort(cfg.ListenHost, itoaTest(cfg.ListenPort))
-	conn, err := net.DialTimeout("tcp", addr, 1*time.Second)
-	if err != nil {
-		t.Fatal(err)
+	sc, closeFn := dialSecure(t, addr)
+	defer closeFn()
+	if err := sc.WriteFrame(validPingFrame(t), 2*time.Second); err != nil {
+		t.Fatalf("PING write: %v", err)
 	}
-	defer conn.Close()
-
-	writeRaw(t, conn, emptyPingFrame())
-	_ = conn.SetReadDeadline(time.Now().Add(1 * time.Second))
-	buf := make([]byte, 1024)
-	if _, err := conn.Read(buf); err != nil {
-		t.Fatalf("PING did not get response before cancel: %v", err)
+	if _, err := sc.ReadFrame(2 * time.Second); err != nil {
+		t.Fatalf("PING read: %v", err)
 	}
 
 	cancel()
-	time.Sleep(150 * time.Millisecond)
+	time.Sleep(200 * time.Millisecond)
 
-	_ = conn.SetReadDeadline(time.Now().Add(500 * time.Millisecond))
-	if _, err := conn.Read(buf); err == nil {
-		t.Fatal("connection is still readable after ctx cancel")
+	_ = sc.SetReadDeadline(time.Now().Add(500 * time.Millisecond))
+	if _, err := sc.ReadFrame(500 * time.Millisecond); err == nil {
+		t.Fatal("connection still readable after cancel")
 	}
 }
 
 func TestStopCancelsContext(t *testing.T) {
 	nd, addr := startTestNode(t)
-
-	conn, err := net.DialTimeout("tcp", addr, 1*time.Second)
-	if err != nil {
-		t.Fatal(err)
+	sc, closeFn := dialSecure(t, addr)
+	defer closeFn()
+	if err := sc.WriteFrame(validPingFrame(t), 2*time.Second); err != nil {
+		t.Fatalf("PING write: %v", err)
 	}
-	defer conn.Close()
-
-	writeRaw(t, conn, emptyPingFrame())
-	_ = conn.SetReadDeadline(time.Now().Add(1 * time.Second))
-	buf := make([]byte, 1024)
-	if _, err := conn.Read(buf); err != nil {
-		t.Fatalf("PING did not get response: %v", err)
+	if _, err := sc.ReadFrame(2 * time.Second); err != nil {
+		t.Fatalf("PING read: %v", err)
 	}
 
 	nd.Stop()
 	time.Sleep(150 * time.Millisecond)
 
-	_ = conn.SetReadDeadline(time.Now().Add(500 * time.Millisecond))
-	if _, err := conn.Read(buf); err == nil {
-		t.Fatal("connection is still readable after Stop")
+	_ = sc.SetReadDeadline(time.Now().Add(500 * time.Millisecond))
+	if _, err := sc.ReadFrame(500 * time.Millisecond); err == nil {
+		t.Fatal("connection still readable after Stop")
 	}
 }

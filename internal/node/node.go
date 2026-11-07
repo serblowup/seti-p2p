@@ -2,6 +2,7 @@ package node
 
 import (
 	"context"
+	"crypto/ed25519"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,6 +18,7 @@ import (
 	"seti-p2p/internal/identity"
 	"seti-p2p/internal/protocol"
 	"seti-p2p/internal/routing"
+	"seti-p2p/internal/security"
 	"seti-p2p/internal/store"
 	"seti-p2p/internal/transport"
 )
@@ -32,6 +34,10 @@ type Node struct {
 	ln     net.Listener
 
 	rpcClient transport.RPCClient
+
+	secServer ed25519.PrivateKey
+	secClient *security.Client
+	replay    *security.SessionReplayCache
 
 	mu       sync.Mutex
 	started  bool
@@ -64,6 +70,9 @@ func New(cfg config.Config) (*Node, error) {
 		storePath = filepath.Join(cfg.StateDir, "dht-store.json")
 	}
 
+	secClient := security.NewClient(id.Priv)
+	replay := security.NewSessionReplayCache(cfg.SecuritySessionReplay)
+
 	return &Node{
 		cfg:         cfg,
 		id:          id,
@@ -72,12 +81,16 @@ func New(cfg config.Config) (*Node, error) {
 		store:       store.New(storePath),
 		conns:       make(map[net.Conn]struct{}),
 		lruCheckSem: make(chan struct{}, MaxBackgroundLRUChecks),
+		secServer:   id.Priv,
+		secClient:   secClient,
+		replay:      replay,
 		rpcClient: transport.RPCClient{
 			ProtoVersion: cfg.ProtocolVersion,
 			MaxPayload:   cfg.MaxFramePayload,
 			ConnectTO:    time.Duration(cfg.ConnectTimeoutMs) * time.Millisecond,
 			ReadTO:       time.Duration(cfg.ReadTimeoutMs) * time.Millisecond,
 			WriteTO:      time.Duration(cfg.WriteTimeoutMs) * time.Millisecond,
+			Sec:          secClient,
 		},
 	}, nil
 }
@@ -209,21 +222,37 @@ func (n *Node) handleConn(conn net.Conn) {
 	defer n.unregisterConn(conn)
 	defer conn.Close()
 	n.registerConn(conn)
+
+	akeDeadline := time.Duration(n.cfg.ConnectTimeoutMs) * time.Millisecond
+	if akeDeadline <= 0 {
+		akeDeadline = 5 * time.Second
+	}
+	if err := conn.SetDeadline(time.Now().Add(akeDeadline)); err != nil {
+		return
+	}
+
+	hs, err := security.ServerHandshake(conn, n.secServer, n.replay)
+	if err != nil {
+		return
+	}
+	if err := conn.SetDeadline(time.Time{}); err != nil {
+		return
+	}
+	sc := security.NewSecureConn(conn, hs.Session, false)
+	defer sc.Close()
+
 	for {
-		_ = conn.SetReadDeadline(time.Now().Add(
-			time.Duration(n.cfg.ReadTimeoutMs) * time.Millisecond))
-		frame, err := protocol.ReadFrame(conn, n.cfg.ProtocolVersion, n.cfg.MaxFramePayload)
+		frame, err := sc.ReadFrame(time.Duration(n.cfg.ReadTimeoutMs) * time.Millisecond)
 		if err != nil {
 			return
 		}
-
 		resp, err := n.dispatch(frame)
 		if err != nil {
 			ep, _ := protocol.EncodePayload(protocol.ErrorPayload{
 				Code:    "handler_error",
 				Message: sanitizeErr(err),
 			})
-			_ = transport.WriteFrameWithDeadline(conn, &protocol.Frame{
+			_ = sc.WriteFrame(&protocol.Frame{
 				Version:   n.cfg.ProtocolVersion,
 				Type:      protocol.TypeError,
 				RequestID: frame.RequestID,
@@ -234,7 +263,7 @@ func (n *Node) handleConn(conn net.Conn) {
 		if resp == nil {
 			continue
 		}
-		if err := transport.WriteFrameWithDeadline(conn, resp, n.writeTimeout()); err != nil {
+		if err := sc.WriteFrame(resp, n.writeTimeout()); err != nil {
 			return
 		}
 	}
@@ -368,7 +397,17 @@ func (n *Node) observeAsync(c routing.Contact) {
 	if !checkLRU && !addressChanged {
 		return
 	}
-	go n.maintainBucket(checkLRU, c, lru, addressChanged, oldContact)
+	select {
+	case n.lruCheckSem <- struct{}{}:
+	default:
+		return
+	}
+	atomic.AddInt32(&n.lruChecksInFlight, 1)
+	go func() {
+		defer func() { <-n.lruCheckSem }()
+		defer atomic.AddInt32(&n.lruChecksInFlight, -1)
+		n.doMaintain(checkLRU, c, lru, addressChanged, oldContact)
+	}()
 }
 
 func (n *Node) observeSync(c routing.Contact) {
@@ -379,7 +418,9 @@ func (n *Node) observeSync(c routing.Contact) {
 	if !checkLRU && !addressChanged {
 		return
 	}
-	n.maintainBucketBlocking(checkLRU, c, lru, addressChanged, oldContact)
+	atomic.AddInt32(&n.lruChecksInFlight, 1)
+	defer atomic.AddInt32(&n.lruChecksInFlight, -1)
+	n.doMaintain(checkLRU, c, lru, addressChanged, oldContact)
 }
 
 func (n *Node) ObserveContact(c routing.Contact) error {
@@ -388,24 +429,6 @@ func (n *Node) ObserveContact(c routing.Contact) error {
 	}
 	n.observeSync(c)
 	return nil
-}
-
-func (n *Node) maintainBucket(checkLRU bool, c, lru routing.Contact, addressChanged bool, oldContact routing.Contact) {
-	select {
-	case n.lruCheckSem <- struct{}{}:
-	default:
-		return
-	}
-	defer func() { <-n.lruCheckSem }()
-	atomic.AddInt32(&n.lruChecksInFlight, 1)
-	defer atomic.AddInt32(&n.lruChecksInFlight, -1)
-	n.doMaintain(checkLRU, c, lru, addressChanged, oldContact)
-}
-
-func (n *Node) maintainBucketBlocking(checkLRU bool, c, lru routing.Contact, addressChanged bool, oldContact routing.Contact) {
-	atomic.AddInt32(&n.lruChecksInFlight, 1)
-	defer atomic.AddInt32(&n.lruChecksInFlight, -1)
-	n.doMaintain(checkLRU, c, lru, addressChanged, oldContact)
 }
 
 func (n *Node) doMaintain(checkLRU bool, c, lru routing.Contact, addressChanged bool, oldContact routing.Contact) {
@@ -584,35 +607,12 @@ func (n *Node) bootstrapPing(ctx context.Context, host string, port uint16) erro
 		RequestID: protocol.NewRequestID(),
 		Payload:   payload,
 	}
-
-	dialCtx, cancel := context.WithTimeout(ctx,
-		time.Duration(n.cfg.ConnectTimeoutMs)*time.Millisecond)
+	peer := routing.Contact{Host: host, Port: port}
+	cctx, cancel := context.WithTimeout(ctx, time.Duration(n.cfg.PingTimeoutMs)*time.Millisecond)
 	defer cancel()
-	conn, err := transport.Dial(dialCtx, host, port,
-		time.Duration(n.cfg.ConnectTimeoutMs)*time.Millisecond)
+	resp, err := n.rpcClient.Call(cctx, peer, req, protocol.TypePong)
 	if err != nil {
 		return err
-	}
-	defer conn.Close()
-
-	if err := transport.WriteFrameWithDeadline(conn, req, n.writeTimeout()); err != nil {
-		return err
-	}
-	resp, err := transport.ReadFrameWithDeadline(conn,
-		time.Duration(n.cfg.ReadTimeoutMs)*time.Millisecond,
-		n.cfg.ProtocolVersion, n.cfg.MaxFramePayload)
-	if err != nil {
-		return err
-	}
-	if resp.Type == protocol.TypeError {
-		ep, _ := protocol.DecodeError(resp.Payload)
-		return fmt.Errorf("peer error: %s: %s", ep.Code, ep.Message)
-	}
-	if resp.Type != protocol.TypePong {
-		return fmt.Errorf("unexpected bootstrap response type 0x%02x", resp.Type)
-	}
-	if resp.RequestID != req.RequestID {
-		return errors.New("bootstrap response request_id mismatch")
 	}
 	p, err := protocol.DecodePong(resp.Payload)
 	if err != nil {

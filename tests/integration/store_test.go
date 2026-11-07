@@ -15,6 +15,7 @@ import (
 	"seti-p2p/internal/node"
 	"seti-p2p/internal/protocol"
 	"seti-p2p/internal/routing"
+	"seti-p2p/internal/security"
 	"seti-p2p/internal/store"
 	"seti-p2p/internal/transport"
 )
@@ -116,6 +117,15 @@ func buildTestRecord(t *testing.T) (*store.NodeRecord, ed25519.PrivateKey) {
 	return rec, priv
 }
 
+func testClientPriv(t *testing.T) ed25519.PrivateKey {
+	t.Helper()
+	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return priv
+}
+
 func callStore(t *testing.T, target, sender routing.Contact, rec *store.NodeRecord) protocol.StoreResponsePayload {
 	t.Helper()
 
@@ -138,6 +148,8 @@ func callStore(t *testing.T, target, sender routing.Contact, rec *store.NodeReco
 		MaxPayload:   protocol.MaxFramePayload,
 		ConnectTO:    1 * time.Second,
 		ReadTO:       1 * time.Second,
+		WriteTO:      1 * time.Second,
+		Sec:          security.NewClient(testClientPriv(t)),
 	}
 	resp, err := client.Call(context.Background(), target, req, protocol.TypeStoreResponse)
 	if err != nil {
@@ -172,6 +184,8 @@ func callFindValue(t *testing.T, target, sender routing.Contact, key []byte) pro
 		MaxPayload:   protocol.MaxFramePayload,
 		ConnectTO:    1 * time.Second,
 		ReadTO:       1 * time.Second,
+		WriteTO:      1 * time.Second,
+		Sec:          security.NewClient(testClientPriv(t)),
 	}
 	resp, err := client.Call(context.Background(), target, req, protocol.TypeFindValueResponse)
 	if err != nil {
@@ -379,6 +393,8 @@ func TestFindValueRejectsBadKeyLength(t *testing.T) {
 		MaxPayload:   protocol.MaxFramePayload,
 		ConnectTO:    1 * time.Second,
 		ReadTO:       1 * time.Second,
+		WriteTO:      1 * time.Second,
+		Sec:          security.NewClient(testClientPriv(t)),
 	}
 	_, err = client.Call(context.Background(), seedContact, req, protocol.TypeFindValueResponse)
 	if err == nil {

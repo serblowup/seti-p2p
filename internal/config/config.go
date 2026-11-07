@@ -29,22 +29,29 @@ type Config struct {
 	ProtocolVersion  uint8     `json:"protocol_version"`
 	LogLevel         string    `json:"log_level"`
 	TTLSeconds       int       `json:"ttl_seconds"`
+
+	SecurityEnabled       bool   `json:"security_enabled"`
+	SecurityAEAD          string `json:"security_aead"`
+	SecuritySessionReplay int    `json:"security_session_replay_lru"`
 }
 
 func Default() Config {
 	return Config{
-		ListenHost:       "0.0.0.0",
-		NodeIDBits:       256,
-		KBucketSize:      3,
-		Alpha:            3,
-		ConnectTimeoutMs: 3000,
-		ReadTimeoutMs:    5000,
-		PingTimeoutMs:    5000,
-		WriteTimeoutMs:   5000,
-		MaxFramePayload:  65536,
-		ProtocolVersion:  1,
-		LogLevel:         "INFO",
-		TTLSeconds:       180,
+		ListenHost:            "0.0.0.0",
+		NodeIDBits:            256,
+		KBucketSize:           3,
+		Alpha:                 3,
+		ConnectTimeoutMs:      3000,
+		ReadTimeoutMs:         5000,
+		PingTimeoutMs:         5000,
+		WriteTimeoutMs:        5000,
+		MaxFramePayload:       65536,
+		ProtocolVersion:       1,
+		LogLevel:              "INFO",
+		TTLSeconds:            180,
+		SecurityEnabled:       true,
+		SecurityAEAD:          "aes-gcm",
+		SecuritySessionReplay: 1024,
 	}
 }
 
@@ -86,6 +93,15 @@ func (c *Config) Validate() error {
 		if p.Port == 0 {
 			return fmt.Errorf("config: bootstrap_peers[%d].port is zero", i)
 		}
+	}
+	if !c.SecurityEnabled {
+		return fmt.Errorf("config: security_enabled must be true")
+	}
+	if c.SecurityAEAD != "aes-gcm" {
+		return fmt.Errorf("config: security_aead must be \"aes-gcm\", got %q", c.SecurityAEAD)
+	}
+	if c.SecuritySessionReplay < 1 {
+		return fmt.Errorf("config: security_session_replay_lru must be >= 1, got %d", c.SecuritySessionReplay)
 	}
 	return nil
 }
@@ -175,6 +191,23 @@ func applyEnv(c *Config) error {
 			return fmt.Errorf("config: SETI_WRITE_TIMEOUT_MS=%q: %w", v, err)
 		}
 		c.WriteTimeoutMs = n
+	}
+	if v := os.Getenv("SETI_SECURITY_ENABLED"); v != "" {
+		b, err := strconv.ParseBool(v)
+		if err != nil {
+			return fmt.Errorf("config: SETI_SECURITY_ENABLED=%q: %w", v, err)
+		}
+		c.SecurityEnabled = b
+	}
+	if v := os.Getenv("SETI_SECURITY_AEAD"); v != "" {
+		c.SecurityAEAD = v
+	}
+	if v := os.Getenv("SETI_SECURITY_SESSION_REPLAY_LRU"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil {
+			return fmt.Errorf("config: SETI_SECURITY_SESSION_REPLAY_LRU=%q: %w", v, err)
+		}
+		c.SecuritySessionReplay = n
 	}
 	return nil
 }

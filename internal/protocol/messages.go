@@ -59,10 +59,31 @@ type FindValueRequestPayload struct {
 }
 
 type FindValueResponsePayload struct {
-	Responder ContactWire        `json:"responder"`
-	Key       []byte             `json:"key"`
-	Record    *store.NodeRecord  `json:"record,omitempty"`
-	Contacts  []ContactWire      `json:"contacts,omitempty"`
+	Responder ContactWire       `json:"responder"`
+	Key       []byte            `json:"key"`
+	Record    *store.NodeRecord `json:"record,omitempty"`
+	Contacts  []ContactWire     `json:"contacts,omitempty"`
+}
+
+type AKEInitPayload struct {
+	InitiatorNodeID         []byte `json:"initiator_node_id"`
+	InitiatorIdentityPubDER []byte `json:"initiator_identity_pub"`
+	InitiatorEphemeralPub   []byte `json:"initiator_ephemeral_pub"`
+	InitiatorNonce          []byte `json:"initiator_nonce"`
+	SessionID               []byte `json:"session_id"`
+}
+
+type AKERespPayload struct {
+	ResponderNodeID         []byte `json:"responder_node_id"`
+	ResponderIdentityPubDER []byte `json:"responder_identity_pub"`
+	ResponderEphemeralPub   []byte `json:"responder_ephemeral_pub"`
+	ResponderNonce          []byte `json:"responder_nonce"`
+	SessionID               []byte `json:"session_id"`
+	Signature               []byte `json:"signature"`
+}
+
+type AKEFinPayload struct {
+	Signature []byte `json:"signature"`
 }
 
 func decodeStrict(b []byte, v any) error {
@@ -129,6 +150,24 @@ func DecodeFindValueRequest(b []byte) (FindValueRequestPayload, error) {
 
 func DecodeFindValueResponse(b []byte) (FindValueResponsePayload, error) {
 	var p FindValueResponsePayload
+	err := decodeStrict(b, &p)
+	return p, err
+}
+
+func DecodeAKEInit(b []byte) (AKEInitPayload, error) {
+	var p AKEInitPayload
+	err := decodeStrict(b, &p)
+	return p, err
+}
+
+func DecodeAKEResp(b []byte) (AKERespPayload, error) {
+	var p AKERespPayload
+	err := decodeStrict(b, &p)
+	return p, err
+}
+
+func DecodeAKEFin(b []byte) (AKEFinPayload, error) {
+	var p AKEFinPayload
 	err := decodeStrict(b, &p)
 	return p, err
 }

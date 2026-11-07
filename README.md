@@ -2,16 +2,18 @@
 
 Узел децентрализованной оверлейной P2P-сети поверх TCP/IP с
 криптографической идентичностью, таблицей маршрутизации Kademlia,
-итеративным поиском узлов и подписанными записями DHT.
+итеративным поиском узлов, подписанными записями DHT и защищённым
+каналом (AKE + AES-256-GCM).
 
 **Курсовая работа:** «Защищённая оверлейная сеть передачи данных на
 основе пиринговых протоколов».
-**Текущий статус:** этапы 1–3 завершены (транспорт, кадрирование,
+**Текущий статус:** этапы 1–4 завершены (транспорт, кадрирование,
 идентичность, Kademlia DHT, bootstrap, `PING`, `FIND_NODE`, `STORE`,
-`FIND_VALUE`, подписанные `NodeRecord`, репликация `R = 3`,
-TTL, переопубликование, псевдонимы).
+`FIND_VALUE`, подписанные `NodeRecord`, репликация `R = 3`, TTL,
+переопубликование, псевдонимы, собственный AKE, `SecureConn`,
+replay-защита).
 **Уровень:** продвинутый (`N = 20`, `K = 4`, `R = 3`, четыре
-bootstrap-схемы).
+bootstrap-схемы, собственный AKE на Ed25519/X25519/HKDF-SHA-256/AES-256-GCM).
 
 ---
 
@@ -33,15 +35,18 @@ bootstrap-схемы).
 - Bootstrap через seed-узел с последующим self-lookup.
 - Четыре схемы начального подключения: `star`, `ring`, `tree`, `multi-seed`.
 - Seed self-lookup для ускорения сходимости в `multi-seed`.
-- LRU-вытеснение контактов с `PING` перед заменой; обслуживание bucket
-  вынесено в фоновые `maintainBucket` с семафором `MaxBackgroundLRUChecks=4`.
+- LRU-вытеснение контактов с `PING` перед заменой; фоновые
+  LRU-проверки ограничены семафором `MaxBackgroundLRUChecks=4`:
+  `observeAsync` берёт слот семафора до создания горутины и при
+  занятом семафоре горутину не создаёт.
 - Обновление адреса контакта через `TouchOrUpdate` с подтверждением по `PING`
   и откатом на старый адрес при неудаче.
 - Автоматическая проверка невырожденности DHT.
 - Сценарий отказа seed.
 - Серия контрольных lookup и сбор метрик в CSV.
 - Сравнение форматов сериализации JSON / MessagePack / CBOR.
-- Сохранение артефактов по этапам: `results/1/`, `results/2/`, `results/3/`.
+- Сохранение артефактов по этапам: `results/1/`, `results/2/`, `results/3/`,
+  `results/4/`.
 
 ### Этап 3
 
@@ -69,9 +74,34 @@ bootstrap-схемы).
   снимок содержит последние изменения от фоновых публикаций.
 - Сценарий отказа именно хранителя (`scripts/store_experiment.sh`).
 
-### Что НЕ реализовано (границы этапов 1–3)
+### Этап 4
 
-- TLS 1.3 / AKE и end-to-end шифрование (этап 4).
+- Собственный AKE: Ed25519 + X25519 + HKDF-SHA-256 + AES-256-GCM
+  (`internal/security/`).
+- Типы кадров `0x09` `AKE_INIT`, `0x0A` `AKE_RESP`, `0x0B` `AKEFIN`.
+- `SecureConn` — защищённый кадр: AES-256-GCM, nonce
+  `direction (0x01 i2r / 0x02 r2i) || 0x00 0x00 0x00 || counter_be64`,
+  AAD = `hdr[:20]`.
+- Монотонные счётчики направлений и bounded LRU `session_id`:
+  replay в текущей и завершённой сессии отвергается; исчерпание
+  счётчика отвергается и в `Seal`, и в `Open`.
+- Все межузловые RPC (`PING`, `FIND_NODE`, `STORE`, `FIND_VALUE`)
+  идут только через `SecureConn`; открытого обхода нет
+  (`security_enabled == true` обязателен, `security_aead == "aes-gcm"`).
+- `bootstrapPing` переведён на `RPCClient.Call`; `handleConn` требует
+  `AKE_INIT` до любого RPC.
+- DoS-устойчивость AKE: до `ServerHandshake` сервер ставит
+  `conn.SetDeadline(now + connect_timeout_ms)` и снимает его после
+  успешного handshake; `RPCClient.Call` оборачивает `ClientHandshake`
+  в `context.WithTimeout(ctx, connect_timeout_ms)`; молчащее
+  TCP-соединение закрывается сервером по таймауту
+  (`TestServerHandshakeTimeout`).
+- pcap-сценарий `scripts/security_experiment.sh`: прикладной payload
+  не виден в захвате и в логах.
+- Модель угроз — `docs/Threat model.md`.
+
+### Что НЕ реализовано (границы этапов 1–4)
+
 - Туннельная ретрансляция (этап 5).
 - Прикладные сообщения и передача файлов (этап 5).
 - Защита от Sybil/Eclipse за пределами ограниченности k-bucket.
@@ -92,8 +122,14 @@ bootstrap-схемы).
   `date +%s%N`.
 - (Опционально) **column** (util-linux) — для выравнивания
   `bootstrap-comparison.txt`; при отсутствии используется `cat`.
+- (Опционально) **tcpdump** — для pcap-сценария `security_experiment.sh`.
+  Требует `cap_net_raw,cap_net_admin` (`sudo setcap
+  cap_net_raw,cap_net_admin+eip $(which tcpdump)`); без capability
+  запускайте скрипт через `sudo`.
+- (Опционально) **tshark** — для извлечения TCP-payload в
+  `security_experiment.sh`; при отсутствии используется `tcpdump -A`.
 - (Опционально) **Docker** и **docker-compose** — не используются на
-  этапах 1–3, но заготовлены для будущих этапов.
+  этапах 1–4, но заготовлены для будущих этапов.
 
 ---
 
@@ -111,12 +147,16 @@ go build -o bin/node ./cmd/node
 
 ```bash
 go build ./...
+go vet ./...
 go test ./tests/unit/... -v
 go test ./tests/integration/... -v
 ```
 
-Ожидаемый результат: **101 unit-тест** и **42 integration-теста**
-проходят без ошибок. Точные числа можно получить:
+Ожидаемый результат: **все unit- и integration-тесты** проходят без
+ошибок, включая security-тесты (`TestAKE*`, `TestSecureConn*`,
+`TestSecurityNegative_*`, `TestSecureDHTRegression`,
+`TestSessionCounterExhausted`, `TestServerHandshakeTimeout`). Точные
+числа можно получить:
 
 ```bash
 go test ./tests/unit/ -v | grep -c '^--- PASS'
@@ -124,8 +164,8 @@ go test ./tests/integration/ -v | grep -c '^--- PASS'
 ```
 
 `tests/integration` на продвинутом уровне (`N = 20, K = 4`) идёт
-~25–30 секунд из-за подъёма 20 узлов в `dht_ops_test.go` и
-`e2e_test.go`.
+~25–30 секунд из-за подъёма 20 узлов в `dht_ops_test.go`,
+`e2e_test.go` и security-тестах.
 
 ---
 
@@ -147,7 +187,7 @@ NODES=5 K=3 SCHEME=star ./scripts/demo.sh
 5. Собирает initial-дампы таблиц маршрутизации в `state-star/dump/`.
 6. Выбирает пару «инициатор — цель», где цель отсутствует в таблице
    инициатора.
-7. Запускает `FIND_NODE` и печатает результат.
+7. Запускает `FIND_NODE` (через `SecureConn`) и печатает результат.
 8. Проверяет невырожденность DHT (результат в `results/2/star-nondegeneracy.json`).
 9. Убивает seed-узел и повторяет lookup.
 10. Печатает сводку таблиц.
@@ -171,7 +211,8 @@ NODES=20 K=4 SCHEME=multi-seed ./scripts/demo.sh
 
 - создаёт каталог `state-<scheme>/` с конфигами, логами, дампами;
 - печатает `PASS: DHT is non-degenerate` или `FAIL`;
-- печатает результат lookup и post-failure lookup;
+- печатает результат lookup и post-failure lookup (оба — через
+  `SecureConn`);
 - сохраняет результат проверки невырожденности в
   `results/2/<scheme>-nondegeneracy.json`.
 
@@ -188,6 +229,8 @@ NODES=20 K=4 SCHEME=multi-seed RUNS=30 ./scripts/lookup.sh
 
 - `results/2/<scheme>-lookups.csv` — построчные данные;
 - `results/2/<scheme>-lookups.txt` — сводка с агрегатами.
+
+Все lookup идут через `SecureConn`; открытого режима нет.
 
 ### 5.3. Проверка невырожденности DHT
 
@@ -285,12 +328,33 @@ done
    `victim_key=<short> reads=<N> success=<M>` — прямое
    подтверждение E3-5 из сырых данных.
 
-В логах `store put` появилось `local_stored=true/false`; `stored_at`
-может **не** содержать владельца, если владелец не попал в тройку
-ближайших по XOR.
+Все `STORE`/`FIND_VALUE` идут через `SecureConn`; открытого режима нет.
 
 Результаты: `results/3/<scheme>-store.csv`,
 `results/3/<scheme>-store.txt`.
+
+### 5.7. pcap-сценарий (этап 4)
+
+```bash
+sudo setcap cap_net_raw,cap_net_admin+eip $(which tcpdump)   # однократно
+./scripts/security_experiment.sh
+```
+
+Скрипт:
+
+1. Поднимает два узла (`a` и `b`), `b` с `bootstrap_peers` на `a`.
+2. Запускает `tcpdump -i lo -w results/4/secure.pcap` **до** старта `b`.
+3. Даёт `b` 2.5 с на bootstrap и self-lookup, затем останавливает `tcpdump`.
+4. Извлекает TCP-payload через `tshark -T fields -e data.data`
+   (fallback — `tcpdump -A`) в `results/4/payload.bin` или
+   `results/4/payload.txt`.
+5. Проверяет отсутствие `"sender":`, `"target_node_id":`, `"record":`,
+   `"contacts":`, `"stored":` в payload и логах.
+6. Печатает `PASS: no plaintext application payload in pcap` и
+   `PASS: no plaintext application payload in logs`.
+
+`AKE_INIT`/`AKE_RESP` содержат публичные поля и допустимы в pcap;
+прикладной payload после `AKEFIN` зашифрован AES-256-GCM.
 
 ---
 
@@ -314,7 +378,10 @@ done
   "max_frame_payload": 65536,
   "protocol_version": 1,
   "log_level": "INFO",
-  "ttl_seconds": 180
+  "ttl_seconds": 180,
+  "security_enabled": true,
+  "security_aead": "aes-gcm",
+  "security_session_replay_lru": 1024
 }
 ```
 
@@ -325,13 +392,16 @@ done
 | `bootstrap_peers` | Начальные контакты; пустой список — только для seed |
 | `k_bucket_size` | Ёмкость одного k-bucket |
 | `alpha` | Параллелизм итеративного lookup |
-| `connect_timeout_ms` | Таймаут TCP-соединения |
+| `connect_timeout_ms` | Таймаут TCP-соединения и AKE |
 | `read_timeout_ms` | Таймаут чтения кадра |
 | `ping_timeout_ms` | Таймаут ожидания `PONG` |
 | `write_timeout_ms` | Таймаут записи кадра |
 | `max_frame_payload` | Максимальный размер payload (65536) |
 | `protocol_version` | Версия протокола (1) |
 | `ttl_seconds` | TTL записи DHT; переопубликование раз в `TTL/2` |
+| `security_enabled` | Защищённый канал; `false` отклоняется `Validate` |
+| `security_aead` | AEAD; только `"aes-gcm"` |
+| `security_session_replay_lru` | Размер bounded LRU `session_id`, ≥ 1 |
 
 Готовые конфиги для экспериментов генерируются автоматически
 скриптами `scripts/demo.sh`, `scripts/lookup.sh`,
@@ -349,12 +419,16 @@ export SETI_K_BUCKET_SIZE=4
 export SETI_ALPHA=3
 export SETI_TTL_SECONDS=180
 export SETI_WRITE_TIMEOUT_MS=5000
+export SETI_SECURITY_ENABLED=true
+export SETI_SECURITY_AEAD=aes-gcm
+export SETI_SECURITY_SESSION_REPLAY_LRU=1024
 ```
 
 Все значения `SETI_*` валидируются: нераспарсенное значение
 (`SETI_ALPHA=abc`, `SETI_LISTEN_PORT=70000`, `SETI_BOOTSTRAP_PEERS`
-без порта, `SETI_BOOTSTRAP_PEERS=127.0.0.1:abc` и т. п.) возвращает
-ошибку из `config.Load`, узел не стартует.
+без порта, `SETI_BOOTSTRAP_PEERS=127.0.0.1:abc`,
+`SETI_SECURITY_ENABLED=notabool` и т. п.) возвращает ошибку из
+`config.Load`, узел не стартует.
 
 Адреса в `SETI_BOOTSTRAP_PEERS` проходят через
 `netutil.ValidateHostPort`: поддерживаются IPv4, IPv6 в скобках
@@ -425,11 +499,13 @@ seti-p2p/
 │   ├── Architecture.md
 │   ├── Protocol.md
 │   ├── Node record.md
+│   ├── Threat model.md
 │   ├── Serialization comparison.md
 │   └── sprints/
 │       ├── 1.md
 │       ├── 2.md
-│       └── 3.md
+│       ├── 3.md
+│       └── 4.md
 ├── internal/
 │   ├── config/
 │   ├── identity/
@@ -437,10 +513,10 @@ seti-p2p/
 │   ├── protocol/
 │   ├── routing/
 │   ├── transport/
+│   ├── security/
 │   ├── dht/
 │   ├── store/
 │   ├── node/
-│   ├── security/          (резерв, этап 4)
 │   ├── tunnel/            (резерв, этап 5)
 │   ├── application/       (резерв, этап 5)
 │   ├── ui/                (резерв)
@@ -452,7 +528,8 @@ seti-p2p/
 │   ├── check_non_degenerate.sh
 │   ├── bootstrap_schemes.sh
 │   ├── compare_bootstrap_schemes.sh
-│   └── store_experiment.sh
+│   ├── store_experiment.sh
+│   └── security_experiment.sh
 ├── results/
 │   ├── 1/
 │   │   ├── serialization-bench.txt
@@ -472,17 +549,23 @@ seti-p2p/
 │   │   ├── ring-lookups.csv
 │   │   ├── tree-lookups.csv
 │   │   └── multi-seed-lookups.csv
-│   └── 3/
-│       ├── star-store.csv
-│       ├── ring-store.csv
-│       ├── tree-store.csv
-│       ├── multi-seed-store.csv
-│       ├── star-store.txt
-│       ├── ring-store.txt
-│       ├── tree-store.txt
-│       └── multi-seed-store.txt
+│   ├── 3/
+│   │   ├── star-store.csv
+│   │   ├── ring-store.csv
+│   │   ├── tree-store.csv
+│   │   ├── multi-seed-store.csv
+│   │   ├── star-store.txt
+│   │   ├── ring-store.txt
+│   │   ├── tree-store.txt
+│   │   └── multi-seed-store.txt
+│   └── 4/
+│       ├── secure.pcap
+│       ├── payload.bin   (при наличии tshark)
+│       ├── payload.txt   (fallback)
+│       └── tcpdump.err
 ├── tests/
 │   ├── unit/
+│   │   ├── ake_test.go
 │   │   ├── bucket_test.go
 │   │   ├── config_test.go
 │   │   ├── find_value_validation_test.go
@@ -493,6 +576,8 @@ seti-p2p/
 │   │   ├── pong_validation_test.go
 │   │   ├── protocol_test.go
 │   │   ├── routing_test.go
+│   │   ├── secure_conn_test.go
+│   │   ├── security_helpers_test.go
 │   │   ├── store_record_test.go
 │   │   └── store_test.go
 │   └── integration/
@@ -500,11 +585,14 @@ seti-p2p/
 │       ├── alias_test.go
 │       ├── dht_ops_test.go
 │       ├── e2e_test.go
+│       ├── helpers_test.go
 │       ├── lookup_stop_test.go
 │       ├── negative_sender_test.go
 │       ├── observe_async_test.go
 │       ├── observe_test.go
 │       ├── republish_test.go
+│       ├── security_negative_test.go
+│       ├── security_test.go
 │       └── store_test.go
 ├── .gitignore
 ├── go.mod
@@ -525,14 +613,13 @@ seti-p2p/
 
 ```bash
 go test ./tests/unit/... -v
+go test ./internal/security/... -v
 ```
 
 Покрывают:
 
 - кадрирование: round-trip, поток 100 кадров со случайным разбиением,
-  завышенная длина, неверная версия, payload переменной длины
-  (`0`, `1`, `MaxFramePayload`, `MaxFramePayload+1`, 36 длин от `0`
-  до `MaxFramePayload`, 200 кадров с длинами `0..199`);
+  завышенная длина, неверная версия, payload переменной длины;
 - сервер: выживание при ошибках (`TestServerSurvives*`), partial header,
   bad → good на одном соединении;
 - идентичность: устойчивость `NodeID`, соответствие ключу, сверка
@@ -540,27 +627,32 @@ go test ./tests/unit/... -v
   `identity.key`/`identity.pub`, падение `node.New`;
 - адреса: `TestValidateHostPortIPv4`, `TestValidateHostPortIPv6`,
   `TestValidateHostPortIPv6Unbracketed`, `TestValidateHostPortHostname`,
-  `TestValidateHostPortRejects` — IPv4/IPv6/hostname, нормализация,
-  отклонение «почти IPv4» и мусора;
+  `TestValidateHostPortRejects`;
 - payload: round-trip всех типов, строгая валидация;
 - XOR-метрика и k-bucket: вставка, `Touch`, `LRU`, `ReplaceLRU`,
   `Remove`;
-- `RoutingTable`: полный bucket с живым LRU (`Promote`), полный bucket
-  с мёртвым LRU (`ReplaceIfDead`), отклонение self-контакта,
-  `TouchVerified`, обновление адреса контакта (`TouchOrUpdate`,
-  `addressChanged`, `oldContact`);
+- `RoutingTable`: полный bucket с живым LRU, с мёртвым LRU,
+  отклонение self-контакта, `TouchVerified`, обновление адреса;
 - `FromWire`: accept valid, bad DER, `NodeID` mismatch, mismatched
   key+NodeID, short/long `NodeID`, bad algorithm, empty host, zero port;
-- `PONG`: валидация в `pingContact` (empty payload, zero responder,
-  mismatched responder, valid pong);
+- `PONG`: валидация в `pingContact`;
 - `NodeRecord`: канонизация, подпись, `Validate`;
 - локальное хранилище: `Put`/`Get`, откат версии, TTL, персистентность;
-- `dht.FindValue.Run`: `TestFindValueRejectsExpiredRemoteRecord` —
-  истёкшая запись от удалённого хранителя не принимается;
-- конфигурация: 17 подтестов `TestConfigValidateRejects` + 12
-  тестов `TestConfigLoad*` (включая ошибочные `SETI_*`).
-
-Итого **101 unit-тест**.
+- `dht.FindValue.Run`: `TestFindValueRejectsExpiredRemoteRecord`;
+- конфигурация: `TestConfigValidateRejects`, `TestConfigLoad*`,
+  `TestConfigSecurityDefaults`, `TestConfigValidateRejectsBadSecurity`,
+  `TestConfigLoadRejectsInvalidEnvSecurity`;
+- **AKE и SecureConn (этап 4):** `TestAKEHandshakeSuccess`,
+  `TestAKEWrongPeerID`, `TestAKETamperedInitRejected`,
+  `TestAKEReplayedSessionIDRejected`, `TestTranscriptCanonical`,
+  `TestTranscriptHasDomainPrefix`, `TestSessionReplayCache`,
+  `TestTestVectors`, `TestSecureConnRoundTrip`,
+  `TestSecureConnTamperedCiphertext`, `TestSecureConnReplayRejected`,
+  `TestSessionCloseRejectsOps`, `TestNoPayloadInLogs`,
+  `TestSecureConnDeliversMismatchedRequestID`,
+  `TestServerHandshakeTimeout`;
+- **внутренний тест `internal/security`:** `TestSessionCounterExhausted`
+  (прямой доступ к приватным полям `Session`, `package security`).
 
 ### Integration-тесты
 
@@ -570,45 +662,33 @@ go test ./tests/integration/... -v
 
 Покрывают:
 
-- `TestBootstrapAndLookup` — параметризованный: `smoke_N5_K3`
-  (может скипнуть, если пара не нашлась) и `advanced_N20_K4`
-  (обязательный, `rpcs >= 2`, `N=20, K=4`);
-- `TestSeedFailureDoesNotBlockLookup` — пять узлов, отказ seed, lookup
-  между двумя клиентами после отказа;
+- `TestBootstrapAndLookup` — `smoke_N5_K3` и `advanced_N20_K4`;
+- `TestSeedFailureDoesNotBlockLookup`;
 - `TestLookupDistinguishesDiscoveredAndResponded`,
   `TestLookupDoesNotQueryFailed`, `TestLookupStopsOnRespondedKClosest`,
-  `TestLookupSuccessWithDeadIntermediate` — разделение `discovered`/
-  `responded`/`failed`, условие остановки по `responded.closest(k)`;
+  `TestLookupSuccessWithDeadIntermediate`;
 - `TestPingRejectsBadSenderContact`, `TestFindNodeRejectsBadSenderContact`,
-  `TestPingRejectsBadSenderAndClosesConn` — отклонение bad sender и
-  закрытие соединения после `ERROR`;
+  `TestPingRejectsBadSenderAndClosesConn`;
 - `TestPingDoesNotBlockOnLRUCheck`, `TestBackgroundLRUCheckLimited`,
-  `TestObservePromotesAliveLRUAsync`, `TestObserveReplacesDeadLRUAsync` —
-  асинхронная LRU-проверка и семафор `MaxBackgroundLRUChecks`;
+  `TestObservePromotesAliveLRUAsync`, `TestObserveReplacesDeadLRUAsync`;
 - `TestObservePromotesAliveLRU`, `TestObserveReplacesDeadLRU`,
-  `TestObserveTouchDoesNotPing`, `TestObserveAddToNonFullBucketDoesNotPing` —
-  синхронная LRU-логика на реальных `NodeID`;
+  `TestObserveTouchDoesNotPing`, `TestObserveAddToNonFullBucketDoesNotPing`;
 - `TestNodeObserveUpdatesAddressAfterPing`,
-  `TestNodeObserveKeepsOldAddressIfNewUnreachable` — обновление и
-  откат адреса контакта;
+  `TestNodeObserveKeepsOldAddressIfNewUnreachable`;
 - `TestStoreThenFindValue`, `TestFindValueMissReturnsContacts`,
   `TestStoreRejectsRollbackOverNetwork`, `TestStorePersistsAcrossRestart`,
-  `TestFindValueDropsInvalidStoredRecord` — `handleFindValue` не отдаёт
-  битую запись, возвращает `contacts`;
-- `TestPutThenGetAcrossNodes` (`source=remote`),
-  `TestGetAfterReplicaFailure`, `TestPutLocalOnlyOnThreeNodes`,
-  `TestPutReplicasByXOR`, `TestPutOwnerLocalEvenIfNotInReplicaSet`
-  (`owner in replica set: false`, `N=20, K=4`),
-  `TestGetRejectsExpiredRemoteRecord` — `Put`/`Get` на продвинутом
-  уровне;
-- `TestPutAliasThenGetByAlias`, `TestAliasLastWriterWins`
-  (`source=remote node=c2`), `TestPutAliasRejects*`, `TestGetAlias*`;
-- `TestRepublishExtendsTTL` (при `N=2`: `replicas=1 acks=1 success=false
-  local_stored=true`, но TTL продлён), `TestStopSavesFinalStoreState`
-  (при `N=1`: `replicas=0 acks=0 success=false local_stored=true`,
-  снимок содержит новую версию после `Stop`).
-
-Итого **42 integration-теста**.
+  `TestFindValueDropsInvalidStoredRecord`;
+- `TestPutThenGetAcrossNodes`, `TestGetAfterReplicaFailure`,
+  `TestPutLocalOnlyOnThreeNodes`, `TestPutReplicasByXOR`,
+  `TestPutOwnerLocalEvenIfNotInReplicaSet`,
+  `TestGetRejectsExpiredRemoteRecord`;
+- `TestPutAliasThenGetByAlias`, `TestAliasLastWriterWins`,
+  `TestPutAliasRejects*`, `TestGetAlias*`;
+- `TestRepublishExtendsTTL`, `TestStopSavesFinalStoreState`;
+- **security (этап 4):** `TestSecureDHTRegression`,
+  `TestSecurityNegative_DHTRecordRollback`,
+  `TestSecurityNegative_ExpiredRecord`,
+  `TestSecurityNegative_RecordTampered`.
 
 ### Бенчмарки
 
@@ -624,27 +704,30 @@ go test ./... -count=1
 
 При `go test -short ./tests/integration/...` пропускаются длинные
 тесты (`TestRepublishExtendsTTL`, `TestStopSavesFinalStoreState`),
-но `dht_ops_test.go` и `e2e_test.go` **всегда** идут с `N = 20, K = 4`
-(без `-short`-вариантов).
+но `dht_ops_test.go`, `e2e_test.go` и security-тесты **всегда** идут
+с `N = 20, K = 4` (без `-short`-вариантов).
 
 ---
 
 ## 11. Документация
 
 - **`docs/Architecture.md`** — модульная структура, слои, ключевые
-  инженерные решения, ограничения, задел на этапы 4–5.
-- **`docs/Protocol.md`** — формат кадра, типы сообщений, схемы payload,
-  правила `NodeID`, устройство `RoutingTable`, алгоритм lookup,
-  схемы bootstrap, `STORE`/`FIND_VALUE`, `NodeRecord`, IPv6 в
-  адресах, `LocalStored`.
+  инженерные решения, ограничения, задел на этап 5.
+- **`docs/Protocol.md`** — формат кадра, типы сообщений, схемы payload
+  (включая `AKE_*`), правила `NodeID`, устройство `RoutingTable`,
+  алгоритм lookup, схемы bootstrap, `STORE`/`FIND_VALUE`,
+  `NodeRecord`, IPv6 в адресах, `LocalStored`, AKE и защищённый кадр
+  (§16.7), DoS-устойчивость AKE (§16.7.6).
 - **`docs/Node record.md`** — формат подписанной адресной записи,
   канонизация, подпись, TTL, псевдонимы, ограничения модели.
+- **`docs/Threat model.md`** — модель угроз этапа 4: перехват,
+  MITM, подмена ключа/кадра, replay, подмена и откат DHT-записи,
+  отказ ретранслятора, DoS на AKE; явные ограничения.
 - **`docs/Serialization comparison.md`** — сравнение JSON, MessagePack,
-  CBOR с числами по размеру, скорости и аллокациям
-  (`results/1/serialization-*.txt`).
+  CBOR с числами по размеру, скорости и аллокациям.
 - **`docs/sprints/1.md`**, **`docs/sprints/2.md`**,
-  **`docs/sprints/3.md`** — отчёты по этапам с таблицами
-  «требование → где реализовано».
+  **`docs/sprints/3.md`**, **`docs/sprints/4.md`** — отчёты по этапам
+  с таблицами «требование → где реализовано».
 
 ---
 
@@ -708,9 +791,7 @@ go test ./... -count=1
 `TTL = 4 с`, `republishInterval = 2 с`. Через 5 секунд после
 `PutLocal` запись жива, `ExpiresAt` сдвинут вперёд, `SequenceNumber`
 увеличен. При `N=2` лог показывает `replicas=1 acks=1 success=false
-local_stored=true` — второй узел не попал в тройку ближайших по XOR,
-но `LocalStored=true`, `SequenceNumber` обновлён локально, TTL продлён.
-Тест занимает ~5.0 секунды, при `go test -short` пропускается.
+local_stored=true`.
 
 ### `TestStopSavesFinalStoreState`
 
@@ -718,62 +799,123 @@ local_stored=true` — второй узел не попал в тройку б�
 `PutLocal` `republishOnce` срабатывает, `SequenceNumber` увеличивается.
 Затем `Stop()`: `cancel → bgWG.Wait → closeConns → connWG.Wait →
 SaveToDisk`. После рестарта из того же `StateDir` `StoreGet` возвращает
-**последнюю** версию. При `N=1` лог показывает `replicas=0 acks=0
-success=false local_stored=true` — тройка пуста, но `LocalStored=true`
-и снимок содержит новую версию.
+**последнюю** версию.
 
 ### Псевдонимы
 
 - `PutAlias` / `GetAlias` на `N = 20`: `alice` → `ALICE` → `alice`,
   `source=remote`.
 - `TestAliasLastWriterWins` подтверждает локальный last-writer-wins
-  на стороне хранителя: `sequence_number` 1 → 2 вытесняет
-  предыдущую версию, `GetAlias` возвращает `c2` (`source=remote`),
-  а не устаревшую локальную копию `seed` от `c1`.
+  на стороне хранителя.
 - `PutAlias` отклоняет чужую запись (`ErrAliasNotOwn`), запись
   с уже установленным `alias` (`ErrAliasAlreadySet`) и запись,
-  не прошедшую `Validate` (`alias: invalid record: …`).
+  не прошедшую `Validate`.
 
 ---
 
-## 14. Ограничения
+## 14. Результаты этапа 4
+
+### `security_experiment.sh`
+
+На `N=2` (узлы `a` и `b`), `tcpdump -i lo`:
+
+```
+pcap packets: 28
+PASS: no plaintext application payload in pcap
+PASS: no plaintext application payload in logs
+```
+
+`AKE_INIT`/`AKE_RESP` содержат публичные поля (`node_id`,
+`identity_public_key`, X25519 pubkey, nonce, `session_id`) и допустимы
+в pcap; прикладной payload после `AKEFIN` не виден ни в pcap, ни в
+логах. Артефакты: `results/4/secure.pcap`, `results/4/payload.bin`
+(или `results/4/payload.txt`), `results/4/tcpdump.err`.
+
+### Регрессия DHT через защищённые сессии
+
+```bash
+NODES=5 K=3 SCHEME=star RUNS=3 ./scripts/lookup.sh
+NODES=5 K=3 SCHEME=star RUNS=3 KILL_REPLICA=0 ./scripts/store_experiment.sh
+```
+
+- `lookup.sh`: `summary: 3/3 successful`, avg rpcs=3.00, avg iters=1.00,
+  median 1.00 ms;
+- `store_experiment.sh`: `summary: 3/3 successful`, avg rpcs=4.33,
+  avg iters=2.00, median 1.00 ms.
+
+Все RPC идут через `SecureConn`; открытого режима нет.
+
+### Negative suite
+
+`tests/unit/ake_test.go`:
+
+- `TestAKEWrongPeerID` — неверный ожидаемый `NodeID`;
+- `TestAKETamperedInitRejected` — подмена поля handshake ломает
+  подпись;
+- `TestAKEReplayedSessionIDRejected` — повтор `session_id`
+  отвергается;
+- `TestSecureConnTamperedCiphertext` — подмена байта ciphertext;
+- `TestSecureConnReplayRejected` — повтор кадра в текущей сессии;
+- `TestSessionCounterExhausted` — исчерпание счётчика в `Seal`/`Open`
+  отвергается (внутренний тест `internal/security`);
+- `TestNoPayloadInLogs` — payload не попадает в лог;
+- `TestServerHandshakeTimeout` — молчащее TCP-соединение закрывается
+  сервером через `connect_timeout_ms`.
+
+`tests/integration/security_negative_test.go`:
+
+- `TestSecurityNegative_DHTRecordRollback` — откат
+  `sequence_number` не применяется;
+- `TestSecurityNegative_ExpiredRecord` — истёкшая запись не
+  возвращается;
+- `TestSecurityNegative_RecordTampered` — запись с испорченным байтом
+  подписи не сохраняется.
+
+---
+
+## 15. Ограничения
 
 - **Loopback-развёртывание.** Нулевые задержки, отсутствие реальных
   сетевых эффектов. Метрики времени (1 мс) не переносятся на реальные
-  сети без поправки.
-- **Нет TLS/AKE.** Публичный ключ передаётся в открытом виде, MITM
-  возможен. Защищённый канал — предмет этапа 4.
+  сети без поправки. `AKE` на loopback почти не влияет на тайминги,
+  но в реальной сети добавит X25519 + Ed25519 на каждое соединение.
+- **AKE_INIT/AKE_RESP открыты.** Содержат только публичные поля
+  (`NodeID`, DER SPKI, X25519 pubkey, nonce, `session_id`) и
+  допустимы в pcap.
+- **Компрометация identity-ключа.** Позволяет выдать себя за узел в
+  будущих сессиях; прошлые сессии защищены эфемерными X25519.
 - **Нет глобальной согласованности.** Локальный last-writer-wins по
   `sequence_number` на каждом хранителе; anti-entropy отсутствует.
-  Если `Put` не дошёл до хранителя, он не «догонит».
 - **Нет защиты от Sybil/Eclipse.** k-bucket ограничены, но массовое
-  заполнение не блокируется. За пределами этапов 1–3.
+  заполнение не блокируется.
 - **Нет защиты от захвата псевдонимов.** Любой узел может опубликовать
   запись по любому ключу `SHA-256("alias:" || x)`.
 - **Нет NAT traversal.** Работает только в loopback/LAN.
 - **Случайность `NodeID`.** Каждый прогон генерирует новые ключи,
   поэтому структура XOR-распределения меняется. Учтено: серии из
-  50 наблюдений, выводы формулируются статистически.
+  50 наблюдений.
 - **`TestBackgroundLRUCheckLimited`** использует «немой» TCP-listener
-  и синтетический контакт (`NodeID` от `b`, порт от listener'а),
-  чтобы `pingContact` не завершался мгновенно. Это тестовая
-  конструкция для проверки семафора `MaxBackgroundLRUChecks`, а не
-  сценарий рабочей сети. Остальные тесты E2-4 (`TestPingDoesNotBlockOnLRUCheck`,
-  `TestObservePromotesAliveLRUAsync`, `TestObserveReplacesDeadLRUAsync`)
-  используют реальные узлы.
+  и синтетический контакт (`NodeID` от `b`, порт от listener'а) —
+  тестовая конструкция, а не сценарий рабочей сети.
 - **IPv6 поддерживается** в скобках (`[::1]:9101`); unbracketed IPv6
   (`::1:9101`) отклоняется, IPv4-mapped IPv6 (`::ffff:127.0.0.1`)
   нормализуется в IPv4.
+- **`multi-seed` при `KILL_REPLICA=1`.** Жертвой может стать seed-узел
+  (`node-02..node-04`); victim 60% — ограничение модели `multi-seed`,
+  не дефект `FIND_VALUE`.
+
+Полная модель угроз — `docs/Threat model.md`.
 
 ---
 
-## 15. Дальнейшие этапы
+## 16. Дальнейшие этапы
 
-- **Этап 4.** TLS 1.3 с mutual auth (упрощённый) или собственный AKE
-  на Ed25519/X25519/HKDF/AEAD (продвинутый).
 - **Этап 5.** Туннельная ретрансляция (`TUNNEL_BUILD`, `TUNNEL_DATA`,
   `TUNNEL_ACK`, `TUNNEL_CLOSE`), восстановление после отказа,
-  прикладные сообщения и передача файлов.
+  прикладные сообщения и передача файлов. `SecureConn` даёт
+  end-to-end защиту между отправителем и получателем поверх байтового
+  туннеля; `FIND_VALUE` даёт поиск записи для построения маршрута;
+  заголовок кадра версии 1 уже содержит поле `flags`.
 
 Архитектура готова к этим расширениям без переписывания базовых
 модулей.

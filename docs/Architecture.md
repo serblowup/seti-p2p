@@ -1,7 +1,7 @@
 # Архитектура seti-p2p
 
 **Документ:** описание архитектуры узла оверлейной P2P-сети и принятых
-инженерных решений на этапах 1–3 курсовой работы.
+инженерных решений на этапах 1–4 курсовой работы.
 
 ---
 
@@ -10,7 +10,7 @@
 ### 1.1. Что реализовано
 
 `seti-p2p` — узел децентрализованной оверлейной P2P-сети поверх TCP/IP.
-На этапах 1–3 реализованы:
+На этапах 1–4 реализованы:
 
 - TCP-сервер и клиент с собственным кадрированием;
 - строгая JSON-сериализация payload;
@@ -48,15 +48,22 @@
 - сценарий отказа именно хранителя (`store_experiment.sh`);
 - валидация адресов IPv4 / IPv6 / hostname через `internal/netutil`;
 - `Stop()` сохраняет итоговое состояние хранилища после завершения
-  фоновых публикаций.
+  фоновых публикаций;
+- **этап 4:** собственный AKE (Ed25519 + X25519 + HKDF-SHA-256),
+  защищённый канал AES-256-GCM (`SecureConn`), mutual auth через
+  подпись канонического транскрипта обеими сторонами, replay-защита
+  по счётчикам направлений и bounded LRU `session_id`,
+  pcap-сценарий `scripts/security_experiment.sh`;
+- **этап 4:** все межузловые RPC (`PING`, `FIND_NODE`, `STORE`,
+  `FIND_VALUE`) идут только через `SecureConn`; открытого обхода нет;
+- **этап 4:** DoS-таймаут на AKE — `SetDeadline` до `ServerHandshake`
+  и `context.WithTimeout` в `RPCClient.Call`; `observeAsync` берёт
+  слот семафора до создания горутины.
 
 ### 1.2. Что не реализовано (границы этапов)
 
-На этапах 1–3 **не реализованы**:
+На этапах 1–4 **не реализованы**:
 
-- криптографическая аутентификация канала (TLS 1.3 mutual auth либо
-  собственный AKE);
-- end-to-end шифрование прикладных данных;
 - туннельная ретрансляция и восстановление маршрута;
 - прикладные сервисы (сообщения, файлы);
 - защита от Sybil/Eclipse за пределами ограниченности k-bucket;
@@ -81,6 +88,8 @@
    и оставляет машиночитаемые артефакты в `results/<sprint>/`.
 5. **Расширяемость.** Добавление новых типов сообщений (TUNNEL_*,
    APP_*) не требует изменения формата кадра версии 1.
+6. **Защищённый канал.** Любой межузловой RPC проходит через AKE и
+   AEAD; открытого режима нет.
 
 ---
 
@@ -99,32 +108,35 @@ seti-p2p/
 │   ├── Architecture.md       # этот документ
 │   ├── Protocol.md           # спецификация протокола
 │   ├── Node record.md        # формат подписанной адресной записи
+│   ├── Threat model.md       # модель угроз этапа 4
 │   ├── Serialization comparison.md
 │   └── sprints/
 │       ├── 1.md
 │       ├── 2.md
-│       └── 3.md
+│       ├── 3.md
+│       └── 4.md
 ├── internal/
 │   ├── config/               # парсинг конфигурации + env + Validate
 │   ├── identity/             # Ed25519, NodeID, загрузка/сохранение ключей,
 │   │                         # сверка pub/priv при load
 │   ├── netutil/              # ValidateHostPort: IPv4/IPv6/hostname,
 │   │                         # нормализация адресов
-│   ├── protocol/             # кадр, типы, JSON-кодеки, альтернативные кодеки
+│   ├── protocol/             # кадр, типы, JSON-кодеки, альтернативные кодеки,
+│   │                         # AKE_* payload-схемы
 │   ├── routing/              # Contact, XOR, k-bucket, RoutingTable
 │   │                         # (sync.Mutex, TouchOrUpdate, addressChanged)
 │   ├── transport/            # TCP-соединения, RPC-клиент,
 │   │                         # WriteFrameWithDeadline
+│   ├── security/             # AKE: Ed25519 + X25519 + HKDF-SHA-256
+│   │                         # + AES-256-GCM, SecureConn, replay-cache
 │   ├── dht/                  # итеративный FIND_NODE lookup (lookup.go)
 │   │                         # итеративный FIND_VALUE (find_value.go)
 │   │                         # responded vs discovered, failed
 │   ├── store/                # NodeRecord (record.go)
 │   │                         # локальное хранилище (store.go)
 │   ├── node/                 # узел: сервер, PING/FIND_NODE/STORE/FIND_VALUE,
-│   │                         # bootstrap, observeAsync/observeSync,
-│   │                         # maintainBucket + lruCheckSem,
+│   │                         # bootstrap, observeAsync/Sync + lruCheckSem,
 │   │                         # Lookup, Put/Get/PutAlias/GetAlias, republish
-│   ├── security/             # резерв под этап 4 (AKE, TLS)
 │   ├── tunnel/               # резерв под этап 5 (TUNNEL_*)
 │   ├── application/          # резерв под этап 5 (APP_*)
 │   ├── ui/                   # резерв под CLI/веб
@@ -136,23 +148,30 @@ seti-p2p/
 │   ├── check_non_degenerate.sh    # автоматическая проверка невырожденности DHT
 │   ├── bootstrap_schemes.sh       # 4 схемы: конфиги, дампы, buckets.csv, summary.json
 │   ├── compare_bootstrap_schemes.sh # сводка в bootstrap-comparison.txt
-│   └── store_experiment.sh        # эксперимент STORE / FIND_VALUE + отказ хранителя
+│   ├── store_experiment.sh        # эксперимент STORE / FIND_VALUE + отказ хранителя
+│   └── security_experiment.sh     # pcap без открытого payload
 ├── results/
 │   ├── 1/                   # serialization-sizes.txt, serialization-bench.txt
 │   ├── 2/                   # <scheme>-lookups.*, bootstrap-schemes/
-│   └── 3/                   # <scheme>-store.csv, <scheme>-store.txt
+│   ├── 3/                   # <scheme>-store.csv, <scheme>-store.txt
+│   └── 4/                   # secure.pcap, payload.bin|payload.txt, tcpdump.err
 └── tests/
     ├── unit/                 # кадр, config, identity, bucket, payload,
     │                         # negative, pong_validation, routing,
     │                         # store, store_record, netutil,
-    │                         # find_value_validation
+    │                         # find_value_validation, ake, secure_conn,
+    │                         # security_helpers
     └── integration/          # e2e, negative_sender, lookup_stop,
                               # observe, observe_async, address_update,
-                              # STORE/FIND_VALUE, dht_ops, alias, republish
+                              # STORE/FIND_VALUE, dht_ops, alias, republish,
+                              # security, security_negative, helpers
 ```
 
-Каталоги `security/`, `tunnel/`, `application/`, `ui/`, `experiments/`
-на этапах 1–3 зарезервированы.
+Каталоги `tunnel/`, `application/`, `ui/`, `experiments/`
+на этапах 1–4 зарезервированы. Каталог `security/` с этапа 4 содержит
+рабочую реализацию. Тест `TestSessionCounterExhausted` живёт в
+`internal/security/session_test.go` (`package security`) и имеет
+прямой доступ к приватным полям `Session`.
 
 Конфигурации для экспериментов генерируются скриптами `demo.sh`,
 `lookup.sh`, `bootstrap_schemes.sh`, `store_experiment.sh`
@@ -169,7 +188,7 @@ seti-p2p/
 │ internal/node                               │  жизненный цикл узла,
 │ server, ping/find_node/store/find_value     │  обработка RPC,
 │ handlers, bootstrap, observeAsync/Sync,     │  обновление таблицы,
-│ maintainBucket, Lookup,                     │  фоновые LRU-проверки,
+│ lruCheckSem, Lookup,                        │  фоновые LRU-проверки,
 │ Put/Get/PutAlias/GetAlias, republish        │  операции с записями
 ├─────────────────────────────────────────────┤
 │ internal/dht                                │  итеративный lookup
@@ -183,14 +202,19 @@ seti-p2p/
 ├─────────────────────────────────────────────┤
 │ internal/identity      internal/protocol    │  Ed25519, NodeID,
 │                                             │  сверка pub/priv при load,
-│                                             │  кадр, JSON-кодеки
+│                                             │  кадр, JSON-кодеки,
+│                                             │  AKE_* payload-схемы
 ├─────────────────────────────────────────────┤
-│ internal/transport     internal/netutil     │  TCP, RPC-клиент,
-│                                             │  WriteFrameWithDeadline;
-│                                             │  ValidateHostPort
+│ internal/security      internal/transport   │  AKE (Ed25519/X25519/
+│                                             │  HKDF/AES-GCM), SecureConn,
+│                                             │  replay-cache;
+│                                             │  TCP, RPC-клиент,
+│                                             │  WriteFrameWithDeadline
 ├─────────────────────────────────────────────┤
-│ internal/config                             │  парсинг конфигурации,
-│                                             │  Validate, applyEnv
+│ internal/netutil       internal/config      │  ValidateHostPort;
+│                                             │  парсинг конфигурации,
+│                                             │  Validate, applyEnv,
+│                                             │  security_* поля
 └─────────────────────────────────────────────┘
 ```
 
@@ -200,29 +224,34 @@ seti-p2p/
   `strconv`, `strings`). Используется из `store` и `config`.
 - `protocol` зависит от стандартной библиотеки, от `altcodecs.go`
   (msgpack/cbor) и от `store` (для `StoreRequestPayload.Record`
-  и `FindValueResponsePayload.Record`). Это осознанное отступление от
-  правила этапов 1–2: с этапа 3 `protocol` становится сетевым
-  представлением доменных объектов, и направление «сеть знает о
-  домене» корректно. Обратного импорта нет: `store` не импортирует
-  `protocol`, цикла не возникает.
+  и `FindValueResponsePayload.Record`). Обратного импорта нет:
+  `store` не импортирует `protocol`, цикла не возникает.
 - `routing` зависит от `protocol` (для `ContactWire`) и `identity`
   (для проверки `NodeID`). `RoutingTable` защищена `sync.Mutex`.
   `TouchOrUpdate` возвращает старый контакт до перезаписи адреса.
 - `store` зависит от `identity` (для `ParsePublicKeyDER`,
   `VerifyNodeID`), `netutil` (для `ValidateHostPort`) и стандартной
   библиотеки. Не зависит от `protocol`, `routing`, `dht`, `node`.
+- `security` зависит от `identity` (для `NodeIDFromPublicKey`,
+  `VerifyNodeID`, `CanonicalPublicKey`, `ParsePublicKeyDER`),
+  `protocol` (для `AKE_*` payload-схем и `Frame`/`EncodePayload`/
+  `ReadFrame`), стандартной библиотеки (`crypto/ecdh`, `crypto/ed25519`,
+  `crypto/hkdf`, `crypto/aes`, `crypto/cipher`). Не зависит от
+  `node`, `dht`, `routing`, `store`. Экспортирует `Client`,
+  `ClientHandshake`, `ServerHandshake`, `SecureConn`, `Session`,
+  `SessionReplayCache`, `Transcript`, `Direction`.
+- `transport` зависит от `protocol`, `routing`, `security`.
+  `RPCClient.Call` всегда выполняет `ClientHandshake` (в
+  `context.WithTimeout(ctx, connect_timeout_ms)`) и работает через
+  `SecureConn`.
 - `dht` зависит от `routing`, `protocol`, `transport`, `config`,
   `store` (для `FindValueResult.Record`), но **не имеет доступа** к
   `RoutingTable`: работает с неизменяемым снимком `InitialCandidates`
-  и возвращает обнаруженные контакты в `Discovered`. Внутри
-  `candidateSet` отдельно ведутся `byID` (discovered) и `responded`;
-  `failed` не опрашиваются повторно.
+  и возвращает обнаруженные контакты в `Discovered`.
 - `node` собирает всё вместе: `observeAsync`/`observeSync` —
-  единственная точка обновления `RoutingTable`; `maintainBucket`
-  с семафором `lruCheckSem` ограничивает число фоновых LRU-проверок;
-  `node.Lookup` обрабатывает `Discovered` через `observeAsync`;
-  `node.Put`/`Get`/`PutAlias`/`GetAlias` — операции с записями;
-  `node.republishOnce` — переопубликование.
+  единственная точка обновления `RoutingTable`; `handleConn`
+  ставит `SetDeadline` до `AKE_INIT` и снимает после; `bootstrapPing`
+  идёт через `RPCClient.Call` (значит, через `SecureConn`).
 - `cmd/node` — единственный, кто зависит от `node`.
 
 Это позволяет заменить любой слой (например, `transport` на QUIC или
@@ -235,34 +264,31 @@ seti-p2p/
 ### 3.1. Стратегия соединений
 
 **Принято:** клиент использует **одно TCP-соединение на RPC**:
-открывает соединение, отправляет один кадр-запрос, получает один
-кадр-ответ и закрывает соединение. Это упрощает освобождение ресурсов
-и корреляцию запроса и ответа.
+открывает соединение, выполняет `AKE`, отправляет один кадр-запрос,
+получает один кадр-ответ и закрывает соединение. Это упрощает
+освобождение ресурсов и корреляцию запроса и ответа.
 
-**Сервер** при этом читает кадры в цикле и способен обработать
-несколько RPC в одном соединении. Текущий `RPCClient` этим не
-пользуется, но такая возможность заложена в `handleConn` и пригодится
-на этапах 4–5, когда появится долгоживущий защищённый канал.
+**Сервер** принимает соединение, выполняет `AKE`, затем читает кадры
+в цикле и способен обработать несколько RPC в одном соединении.
 
 **Альтернативы:**
 
 | Альтернатива | Плюсы | Минусы |
 |---|---|---|
-| Одно соединение на RPC (выбрано для клиента) | Простота, изоляция ошибок, естественная корреляция | Дополнительный TCP-хендшейк на RPC |
+| Одно соединение на RPC (выбрано для клиента) | Простота, изоляция ошибок, естественная корреляция, свежий AKE на RPC | Дополнительный TCP-хендшейк и AKE на RPC |
 | Долгоживущее соединение с мультиплексированием | Меньше хендшейков | Сложный код: мультиплексирование, backpressure, корреляция |
 | Пул соединений на пир | Компромисс | Нужна стратегия вытеснения, дополнительная сложность |
 
-На этапах 1–3 сообщения редкие, а сеть loopback. Цена хендшейка
-(~несколько десятков микросекунд) пренебрежимо мала на фоне задержек
-самого lookup (медиана 1 мс). Простота кода важнее.
+На этапах 1–4 сообщения редкие, а сеть loopback. Цена `AKE`
+(несколько X25519-операций и Ed25519-подписей) пренебрежимо мала на
+фоне задержек самого lookup (медиана 1 мс).
 
 **Последствия:**
 
 - Освобождение ресурсов сводится к `defer conn.Close()`.
 - Каждый RPC изолирован: таймаут одного не влияет на другие.
-- Нет мультиплексирования `request_id` внутри одного соединения —
-  `request_id` нужен только для сопоставления запроса и ответа в
-  пределах одного открытого соединения.
+- `AKE` выполняется на каждое соединение; `session_id` уникален для
+  каждого RPC.
 - Сервер допускает несколько RPC в одном соединении, что создаёт
   задел на будущие этапы.
 
@@ -270,29 +296,37 @@ seti-p2p/
 
 Все таймауты настраиваемые:
 
-- `connect_timeout_ms` — установление TCP;
+- `connect_timeout_ms` — установление TCP и `AKE`;
 - `read_timeout_ms` — чтение кадра;
 - `ping_timeout_ms` — ожидание `PONG`;
 - `write_timeout_ms` — запись кадра (`SetWriteDeadline`).
 
 Каждое чтение кадра вызывается через `SetReadDeadline`, каждая запись
 через `SetWriteDeadline`. Бесконечное ожидание запрещено на уровне
-архитектуры: если удалённый узел не отвечает или перестал читать,
-RPC завершается ошибкой, и код возвращает управление.
+архитектуры.
 
-### 3.3. Обработка ошибок
+### 3.3. Обработка ошибок и DoS-устойчивость AKE
 
 Каждое входящее соединение обрабатывается в отдельной горутине и
-регистрируется в `Node.conns`. Ошибочный кадр от удалённого узла
-приводит к:
+регистрируется в `Node.conns`. Ошибочный `AKE` или кадр от удалённого
+узла приводит к:
 
 1. Логированию причины.
-2. Отправке `ERROR` (если заголовок достоверно разобран) через
-   `WriteFrameWithDeadline`.
+2. Отправке `ERROR` (если соединение уже защищено и заголовок
+   достоверно разобран) через `SecureConn`.
 3. Закрытию **соединения**, но не процесса.
 
 Это гарантирует, что один сбойный peer не уронит узел. Проверяется
-тестами `TestServerSurvives*` в `tests/unit/negative_test.go`.
+тестами `TestServerSurvives*` в `tests/unit/negative_test.go`
+(до `AKE` — через сырой сокет, после `AKE` — через `SecureConn`).
+
+**DoS на `ServerHandshake`.** До `security.ServerHandshake` сервер
+ставит `conn.SetDeadline(now + connect_timeout_ms)` и снимает его
+после успешного handshake. Молчащее TCP-соединение отваливается по
+таймауту, не занимая горутину в `io.ReadFull`. На клиенте
+`RPCClient.Call` оборачивает `ClientHandshake` в
+`context.WithTimeout(ctx, connect_timeout_ms)`; клиент не ждёт
+`AKE_RESP` бесконечно. Покрыто `TestServerHandshakeTimeout`.
 
 `Stop()` закрывает listener, вызывает `cancel()` на `baseCtx`
 (закрывает `watchCtx`, который закрывает listener и соединения),
@@ -363,6 +397,19 @@ payload превращается в байты и обратно. Замена J
 Новые payload-схемы используют `store.NodeRecord` как вложенный объект.
 Это создаёт зависимость `protocol → store`, описанную в §2.2.
 
+### 4.5. Новые типы сообщений этапа 4
+
+Добавлены без повышения версии протокола:
+
+- `0x09` `AKE_INIT` — первое сообщение AKE;
+- `0x0A` `AKE_RESP` — ответ AKE с подписью транскрипта;
+- `0x0B` `AKEFIN` — подпись клиента над транскриптом.
+
+`AKE_INIT` и `AKE_RESP` передаются открытым JSON: только публичные
+поля. Прикладной payload после `AKEFIN` — AES-256-GCM.
+Схемы — `AKEInitPayload`, `AKERespPayload`, `AKEFinPayload` в
+`internal/protocol/messages.go`.
+
 ---
 
 ## 5. Идентичность
@@ -432,6 +479,15 @@ missing` / наоборот); оба отсутствуют → генераци
 `netutil.ValidateHostPort`) и монотонность `sequence_number`.
 Подробности — в `docs/Node record.md`.
 
+### 5.5. Роль идентичности в AKE
+
+На этапе 4 тот же Ed25519-ключ используется в AKE:
+`ClientHandshake`/`ServerHandshake` подписывают канонический
+транскрипт (`seti-p2p/ake`) и проверяют `NodeID ↔ pubkey` через
+`identity.VerifyNodeID`. Эфемерные X25519-ключи одноразовые;
+после `Close` зануляются. Подробности — `docs/Threat model.md` и
+`Protocol.md` §16.7.
+
 ---
 
 ## 6. Маршрутизация
@@ -469,20 +525,30 @@ missing` / наоборот); оба отсутствуют → генераци
 Kademlia предписывает именно LRU-вытеснение с проверкой: живой
 контакт сохраняется, мёртвый вытесняется.
 
-**Ограничение фоновых проверок (E2-4).** `observeAsync` (вызывается из
-`handlePing`, `handleFindNode`, `handleStore`, `handleFindValue`)
-запускает `go maintainBucket(...)` только при `checkLRU=true` или
-`addressChanged=true`. `maintainBucket` захватывает слот в
-`lruCheckSem` (ёмкость `MaxBackgroundLRUChecks=4`); если семафор
-занят — возвращается без проверки, LRU сохраняется, новый контакт
-не добавляется. Это соответствует Kademlia: при переполненном bucket
-и занятых проверках новый контакт отбрасывается. Счётчик
-`lruChecksInFlight` (atomic) доступен через `LRUChecksInFlight()`
-для тестов.
+**Ограничение фоновых проверок (E2-4).** `observeAsync` (вызывается
+из `handlePing`, `handleFindNode`, `handleStore`, `handleFindValue`)
+при `checkLRU=true` или `addressChanged=true` берёт слот в
+`lruCheckSem` (ёмкость `MaxBackgroundLRUChecks=4`) **до** создания
+горутины:
+
+- если слот свободен — увеличивает `lruChecksInFlight` (atomic),
+  запускает `go func() { defer <-lruCheckSem; defer atomic--; doMaintain(...) }()`;
+- если семафор занят — возвращается без проверки и **без создания
+  горутины**: LRU сохраняется, новый контакт не добавляется,
+  `addressChanged` не применяется.
+
+Это соответствует Kademlia: при переполненном bucket и занятых
+проверках новый контакт отбрасывается, а при флуде `PING` горутины
+не создаются. Счётчик `lruChecksInFlight` доступен через
+`LRUChecksInFlight()` для тестов.
 
 `observeSync` (используется `ObserveContact` в тестах) вызывает
-`maintainBucketBlocking` без семафора, синхронно, чтобы тесты были
+`doMaintain` без семафора, синхронно, чтобы тесты были
 детерминированы.
+
+Покрыто `TestPingDoesNotBlockOnLRUCheck`,
+`TestBackgroundLRUCheckLimited` (`maxInFlight ≤ 4`),
+`TestObservePromotesAliveLRUAsync`, `TestObserveReplacesDeadLRUAsync`.
 
 ### 6.3. Обновление адреса контакта (E2-7)
 
@@ -522,7 +588,8 @@ oldContact, err)`. При `addressChanged=true` `node.observe`:
 - обработчики входящих RPC не блокируются на LRU-проверке;
 - единое поведение для PING, FIND_NODE, STORE, FIND_VALUE и lookup;
 - единственное место для LRU-логики и обновления адреса;
-- отсутствие гонок при параллельных запросах внутри lookup.
+- отсутствие гонок при параллельных запросах внутри lookup;
+- при флуде PING горутины не создаются, если семафор занят.
 
 ### 6.5. Потокобезопасность
 
@@ -687,8 +754,9 @@ oldContact, err)`. При `addressChanged=true` `node.observe`:
 3. `n.Lookup(ctx, key)` — до `K` ближайших;
 4. `selectReplicasByXOR(lookupRes.Closest, R)` — до `R = 3` ближайших
    по XOR, **включая владельца, если он в тройке**;
-5. параллельные `STORE_REQUEST` выбранным репликам; для `self` в
-   тройке — `Acks++` только если локальный `Put` прошёл;
+5. параллельные `STORE_REQUEST` выбранным репликам (через
+   `RPCClient.Call` → `SecureConn`); для `self` в тройке — `Acks++`
+   только если локальный `Put` прошёл;
 6. `Success = acks >= StoreAckThreshold` (`StoreAckThreshold = 2`);
 7. журнал `store put key=… replicas=… acks=… success=… local_stored=… duration=…ms stored_at=…`.
 
@@ -701,9 +769,7 @@ oldContact, err)`. При `addressChanged=true` `node.observe`:
 `Acks` и `StoredAt` считаются по трём ближайшим по XOR. Если владелец
 **не** в тройке, `StoredAt` его не содержит, а `Replicas`/`Acks`
 отражают только тройку. Это семантика из ТЗ §10.1: «репликация на
-`R = 3` ближайших к ключу доступных узлах». Раньше владелец всегда
-считался одной из реплик, что нарушало XOR-выбор и завышало `Acks`
-для ключей, далёких от владельца. Покрыто
+`R = 3` ближайших к ключу доступных узлах». Покрыто
 `TestPutOwnerLocalEvenIfNotInReplicaSet` (лог: `owner in replica
 set: false (storedAt=3 replicas=3 acks=3 N=20 K=4)`).
 
@@ -747,7 +813,7 @@ set: false (storedAt=3 replicas=3 acks=3 N=20 K=4)`).
    новые `IssuedAt`, `ExpiresAt`,
    `SequenceNumber = max(prev.SequenceNumber + 1, now_ms)`;
 3. `Sign(n.id.Priv)`;
-4. `Put(ctx, fresh)`.
+4. `Put(ctx, fresh)` — через `SecureConn`.
 
 `republish` **не зависит от кворума**: `Put` кладёт запись локально
 первым (`LocalStored=true`), и `cloneForRepublish` обновляет
@@ -775,7 +841,7 @@ set: false (storedAt=3 replicas=3 acks=3 N=20 K=4)`).
 3. проверка `rec.Alias == ""`;
 4. `rec.Alias = normalized`;
 5. `rec.Sign(n.id.Priv)`;
-6. `Put(ctx, rec)`.
+6. `Put(ctx, rec)` — через `SecureConn`.
 
 `node.GetAlias`:
 
@@ -931,7 +997,7 @@ seed-узел (`node-02..node-04`). Это одновременно отказ s
 
 ### 10.1. Loopback
 
-На этапах 1–3 используется loopback-развёртывание: все узлы слушают
+На этапах 1–4 используется loopback-развёртывание: все узлы слушают
 `127.0.0.1` на разных портах (`9101 … 91NN`). Это позволяет
 воспроизводить эксперименты без Docker.
 
@@ -939,7 +1005,8 @@ seed-узел (`node-02..node-04`). Это одновременно отказ s
 
 - нулевые накладные расходы на сеть;
 - простота отладки;
-- изоляция через `state-<scheme>/` для разных схем.
+- изоляция через `state-<scheme>/` для разных схем;
+- `pcap` на `lo` даёт полный контроль над трафиком (`security_experiment.sh`).
 
 Ограничение: loopback не моделирует реальные сетевые условия
 (задержки, потери, разделение). Это учитывается в интерпретации
@@ -948,27 +1015,29 @@ seed-узел (`node-02..node-04`). Это одновременно отказ s
 ### 10.2. Docker Compose (задел на будущее)
 
 В проекте присутствуют `Dockerfile` и `docker-compose.yml`. На этапах
-1–3 они не используются в обязательном сценарии, но готовы для
-развёртывания на этапах 5+ и для сценариев с ограниченной
+1–4 они не используются в обязательном сценарии, но готовы для
+развёртывания на этапе 5+ и для сценариев с ограниченной
 IP-достижимостью (несколько Docker-сетей, `nftables`).
 
 ### 10.3. Конфигурация и валидация
 
 Все значимые параметры вынесены в JSON-конфиг и переменные окружения
-`SETI_*`. Изменение `N`, `k`, `ALPHA`, таймаутов, `ttl_seconds`
-не требует правки кода — только конфигурации.
+`SETI_*`. Изменение `N`, `k`, `ALPHA`, таймаутов, `ttl_seconds`,
+`security_*` не требует правки кода — только конфигурации.
 
 `config.Load` вызывает `applyEnv`, который возвращает ошибку при
 любом нераспарсенном `SETI_*` (`SETI_ALPHA=abc`,
 `SETI_LISTEN_PORT=70000`, `SETI_BOOTSTRAP_PEERS` без порта,
 `SETI_BOOTSTRAP_PEERS=127.0.0.1:abc`, `SETI_TTL_SECONDS=abc`,
-`SETI_K_BUCKET_SIZE=abc`, `SETI_WRITE_TIMEOUT_MS=abc`). Адреса в
-`SETI_BOOTSTRAP_PEERS` проходят через `netutil.ValidateHostPort`
-(IPv4, IPv6 в скобках, hostname). Затем `Config.Validate()` проверяет
-диапазоны (`alpha >= 1`, `k_bucket_size >= 1`, `ttl_seconds >= 2`,
+`SETI_K_BUCKET_SIZE=abc`, `SETI_WRITE_TIMEOUT_MS=abc`,
+`SETI_SECURITY_ENABLED=notabool`). Адреса в `SETI_BOOTSTRAP_PEERS`
+проходят через `netutil.ValidateHostPort` (IPv4, IPv6 в скобках,
+hostname). Затем `Config.Validate()` проверяет диапазоны
+(`alpha >= 1`, `k_bucket_size >= 1`, `ttl_seconds >= 2`,
 `write_timeout_ms > 0`, `max_frame_payload ∈ (0, 65536]`,
 `node_id_bits == 256`, `protocol_version == 1`, непустые
-`bootstrap_peers[i].host` и ненулевые порты).
+`bootstrap_peers[i].host` и ненулевые порты, `security_enabled == true`,
+`security_aead == "aes-gcm"`, `security_session_replay_lru >= 1`).
 
 Готовые конфигурации для экспериментов генерируются скриптами
 `demo.sh`, `lookup.sh`, `bootstrap_schemes.sh`,
@@ -981,23 +1050,43 @@ IP-достижимостью (несколько Docker-сетей, `nftables`)
 **именно хранителя** (по `stored_at`), поднимает reader-узлы с
 `-get-key` и собирает CSV в `results/3/<scheme>-store.csv`.
 
+### 10.5. Сценарий `security_experiment.sh`
+
+Скрипт:
+
+1. Поднимает два узла (`a` и `b`), `b` с `bootstrap_peers` на `a`.
+2. Запускает `tcpdump -i lo -w results/4/secure.pcap` **до** старта
+   `b`, чтобы захватить `AKE_INIT`/`AKE_RESP`/`AKEFIN` и последующий
+   bootstrap.
+3. Даёт `b` 2.5 с на bootstrap и self-lookup, затем останавливает
+   `tcpdump`.
+4. Извлекает TCP-payload через `tshark -T fields -e data.data`
+   (fallback — `tcpdump -A`).
+5. Проверяет отсутствие `"sender":`, `"target_node_id":`, `"record":`,
+   `"contacts":`, `"stored":` в payload и логах.
+6. Печатает `PASS`/`FAIL`.
+
+`AKE_INIT`/`AKE_RESP` содержат публичные поля и допустимы в pcap;
+прикладной payload после `AKEFIN` зашифрован.
+
 ---
 
 ## 11. Ограничения и риски
 
-### 11.1. Известные ограничения этапа 3
+### 11.1. Известные ограничения этапов 1–4
 
 | Ограничение | Причина | Влияние на интерпретацию |
 |---|---|---|
-| Нет TLS/AKE | Сознательно отложено на этап 4 | MITM возможен; журналы не содержат секретов |
 | Нет глобальной согласованности | Осознанное ограничение модели (ТЗ §11.1) | Конкурирующие `Put` могут дать разные версии на разных хранителях |
-| Нет anti-entropy | Не входит в этап 3 | Если `Put` не дошёл до хранителя, он не «догонит» |
-| Нет защиты от Sybil | За пределами этапов 1–3 | DHT не защищена от массового заполнения bucket |
-| Нет NAT traversal | Не входит в этапы 1–3 | Работает только в loopback/LAN |
+| Нет anti-entropy | Не входит в этапы 1–4 | Если `Put` не дошёл до хранителя, он не «догонит» |
+| Нет защиты от Sybil | За пределами этапов 1–4 | DHT не защищена от массового заполнения bucket |
+| Нет NAT traversal | Не входит в этапы 1–4 | Работает только в loopback/LAN |
 | Нет туннелей | Этап 5 | Прикладные данные не передаются |
 | `multi-seed` при `KILL_REPLICA=1` | Жертвой может стать seed-узел (`node-02..node-04`) | Цепочка seed-ов рвётся; victim 15/25 (60%) — ограничение модели, не дефект `FIND_VALUE` |
+| `AKE_INIT`/`AKE_RESP` открыты | Публичные поля по модели угроз | Наблюдатель видит `NodeID`, DER SPKI, X25519 pubkey, nonce, `session_id` |
+| Компрометация identity-ключа | Вне модели | Выдача себя за узел в будущих сессиях; прошлые сессии защищены эфемерными X25519 |
 
-**IPv6 поддерживается на этапах 1–3.** Адреса в `NodeRecord.Addresses`,
+**IPv6 поддерживается на этапах 1–4.** Адреса в `NodeRecord.Addresses`,
 `ContactWire.Host` и `bootstrap_peers` — `host:port`, где `host` —
 IPv4-литерал, IPv6-литерал **в квадратных скобках** (`[::1]:9101`)
 или RFC 1123 hostname. Нормализация через `netutil.ValidateHostPort`:
@@ -1006,7 +1095,8 @@ IPv4 → `net.IP.To4().String()`, IPv6 → каноническая форма R
 `127.0.0.256`) отклоняется. `SelfContact` обрабатывает `::` → `::1`.
 
 Эти ограничения **не являются дефектами**: они соответствуют
-границам этапов, зафиксированным в ТЗ.
+границам этапов, зафиксированным в ТЗ. Модель угроз — в
+`docs/Threat model.md`.
 
 ### 11.2. Угрозы валидности экспериментов
 
@@ -1017,34 +1107,29 @@ IPv4 → `net.IP.To4().String()`, IPv6 → каноническая форма R
   близкое к полному каталогу, но формальные критерии невырожденности
   выполняются. На `N = 20` DHT невырождена.
 - **Единая машина.** Все узлы делят CPU и память, что может вносить
-  шум в тайминги.
+  шум в тайминги. `AKE` добавляет X25519 + Ed25519 на каждое
+  соединение; на loopback это несущественно, но в реальной сети
+  станет заметно.
 - **Случайность `NodeID`.** Каждый прогон генерирует новые ключи,
-  поэтому структура XOR-распределения меняется. Это учтено: серии
+  поэтому структура XOR-распределения меняется. Учтено: серии
   делаются на 50 наблюдений, выводы формулируются статистически.
 - **`Put` с `acks < 2`.** В 20-узловой сети часть `Put` не набирает
   два подтверждения из-за таймаутов или неудачного выбора
   кандидатов. Такие записи остаются только у владельца и не
-  находятся `Get` с другого узла. Это отражено в `store_experiment.sh`:
-  часть провалов `Get` не связана с убийством хранителя, а связана
-  именно с этим эффектом.
+  находятся `Get` с другого узла. Это отражено в `store_experiment.sh`.
 - **Убийство именно хранителя.** `store_experiment.sh` парсит
-  `stored_at` из лога `store put` и убивает подтвердившего. Но если
-  `Put` для ключа не набрал `acks >= 2`, `stored_at` содержит только
-  владельца, и сценарий не находит второго хранителя для убийства.
-  В этом случае скрипт печатает `WARNING: no replica found to kill`.
+  `stored_at` из лога `store put` и убивает подтвердившего. Если
+  `Put` не набрал `acks >= 2`, `stored_at` содержит только владельца,
+  и сценарий печатает `WARNING: no replica found to kill`.
 - **`multi-seed` при `KILL_REPLICA=1`.** Жертвой может стать
   seed-узел (`node-02..node-04`), что одновременно является отказом
   seed и хранителя. Это снижает victim до 60% в `multi-seed`, но не
-  до нуля; `non_victim` остаётся 96%. Ограничение зафиксировано в
-  §11.1 и `docs/sprints/3.md` §10.3.
+  до нуля; `non_victim` остаётся 96%.
 - **`TestBackgroundLRUCheckLimited`** использует «немой» TCP-listener
   и синтетический контакт (`NodeID` от `b`, порт от listener'а),
   чтобы `pingContact` не завершался мгновенно. Это тестовая
   конструкция для проверки семафора `MaxBackgroundLRUChecks`, а не
-  сценарий рабочей сети. Остальные тесты E2-4
-  (`TestPingDoesNotBlockOnLRUCheck`,
-  `TestObservePromotesAliveLRUAsync`,
-  `TestObserveReplacesDeadLRUAsync`) используют реальные узлы.
+  сценарий рабочей сети.
 
 ### 11.3. Митигации
 
@@ -1059,12 +1144,20 @@ IPv4 → `net.IP.To4().String()`, IPv6 → каноническая форма R
   `summary.json` по каждой схеме — проверка воспроизводима.
 - `store_experiment.sh` использует три bootstrap-узла для reader'ов,
   чтобы отказ одного хранителя не блокировал bootstrap.
-- `stored_at` в логе `Put` позволяет убивать именно хранителя, а не
-  случайный узел, что делает сценарий E3-5 контролируемым.
+- `stored_at` в логе `Put` позволяет убивать именно хранителя.
 - `node.Get` идёт в `FindValue`, локальная копия используется как
   fallback — устраняет устаревшие локальные версии.
 - `Stop()` дожидается `bgWG` перед `SaveToDisk()` — снимок содержит
   последние изменения.
+- `security_experiment.sh` фиксирует отсутствие прикладного payload
+  в pcap; `TestNoPayloadInLogs` — что payload не попадает в лог;
+  `TestSecureDHTRegression` — что DHT-регрессия идёт через
+  `SecureConn`.
+- `TestServerHandshakeTimeout` подтверждает, что молчащее
+  TCP-соединение закрывается сервером через `connect_timeout_ms`;
+  `RPCClient.Call` не ждёт `AKE_RESP` бесконечно (`context.WithTimeout`).
+- `observeAsync` берёт слот `lruCheckSem` до создания горутины; при
+  флуде `PING` горутины не создаются.
 
 ---
 
@@ -1074,8 +1167,8 @@ IPv4 → `net.IP.To4().String()`, IPv6 → каноническая форма R
 
 | Решение | Обоснование |
 |---|---|
-| TCP, одно соединение на RPC (клиент) | Простота, изоляция ошибок |
-| Сервер допускает несколько RPC в соединении | Задел на этапы 4–5 |
+| TCP, одно соединение на RPC (клиент) | Простота, изоляция ошибок, свежий AKE |
+| Сервер допускает несколько RPC в соединении | Задел на этап 5 |
 | Фиксированный 24-байтовый заголовок | Простой парсинг, расширяемость через `version`/`flags` |
 | JSON payload со строгим декодированием | Удобство отладки, отсутствие внешних зависимостей |
 | Бенчмарк меряет реальный путь протокола | Сравнение форматов соответствует рабочему коду |
@@ -1092,7 +1185,7 @@ IPv4 → `net.IP.To4().String()`, IPv6 → каноническая форма R
 | Разделение `discovered` / `responded` / `failed` | Условие остановки не блокируется недоступными кандидатами |
 | Условие остановки по `responded.closest(k)` | Совместимо с `FIND_VALUE` |
 | `failed` не опрашиваются повторно | Экономия RPC и таймаутов |
-| `observeAsync` + `maintainBucket` + семафор | Обработчики входящих RPC не блокируются на LRU-проверке |
+| `observeAsync` + слот семафора до горутины | Обработчики входящих RPC не блокируются на LRU-проверке; при флуде PING горутины не создаются |
 | `MaxBackgroundLRUChecks=4` | Ограничение фоновых проверок, Kademlia-совместимое отбрасывание |
 | Валидация `PONG` (`FromWire`, `NodeID`, эхо `PingTimestampMs`) | Защита от подмены отвечающего и повторного ответа |
 | `write_timeout_ms` + `WriteFrameWithDeadline` | Узел не зависает на клиенте, который перестал читать |
@@ -1119,10 +1212,24 @@ IPv4 → `net.IP.To4().String()`, IPv6 → каноническая форма R
 | `BuildSelfRecordWithSeq` для тестов | Детерминированный `SequenceNumber` без `time.Sleep` |
 | Локальный last-writer-wins по `sequence_number` | Без консенсуса — единственный практичный вариант |
 | Отсутствие глобальной согласованности | Осознанное ограничение модели (ТЗ §11.1) |
+| AKE: Ed25519 + X25519 + HKDF-SHA-256 + AES-256-GCM | Stdlib, mutual auth, forward secrecy эфемерных ключей |
+| Домен транскрипта `seti-p2p/ake` | Защита от переиспользования подписи |
+| Bounded LRU `session_id` (`security_session_replay_lru`) | Replay из завершённой сессии |
+| Счётчики направлений в `Session` | Replay в текущей сессии: получатель ожидает ровно следующий counter, повтор с тем же counter отвергается AEAD; исчерпание счётчика отвергается и в `Seal`, и в `Open` |
+| Nonce `direction ‖ 0x00 0x00 0x00 ‖ counter_be64` | Уникальность на направление, 12 байт |
+| AAD = `hdr[:20]` | Целостность заголовка без гонки `payload_length` |
+| `security_enabled == true` в `Validate` | Нет открытого обхода |
+| `security_aead == "aes-gcm"` в `Validate` | Явная фиксация AEAD |
+| `RPCClient.Call` всегда через `SecureConn` | Единая точка входа, нет открытого `Dial`+`WriteFrame` |
+| `handleConn` требует `AKE_INIT` | Сервер не принимает открытые кадры |
+| `bootstrapPing` через `RPCClient.Call` | Убран последний открытый путь к `PING` |
+| `AKE_INIT`/`AKE_RESP` открытым JSON | Публичные поля по модели угроз |
+| `SetDeadline` до `ServerHandshake` + `context.WithTimeout` в `RPCClient.Call` | DoS-устойчивость AKE: молчащее соединение не занимает горутину |
+| `SetSendCounterForTest`/`SetRecvCounterForTest` удалены | Инкапсуляция; `TestSessionCounterExhausted` — в `internal/security` |
 
 ---
 
-## 13. Соответствие требованиям ТЗ этапов 1–3
+## 13. Соответствие требованиям ТЗ этапов 1–4
 
 | Требование ТЗ | Где отражено |
 |---|---|
@@ -1136,7 +1243,7 @@ IPv4 → `net.IP.To4().String()`, IPv6 → каноническая форма R
 | Kademlia-lite: XOR, k-bucket, LRU | §6 |
 | Потокобезопасность таблицы | §6.5 |
 | Обновление адреса контакта | §6.3 |
-| `observeAsync`/`observeSync` + семафор | §6.4, §6.2 |
+| `observeAsync`/`observeSync` + семафор до горутины | §6.2, §6.4 |
 | Итеративный поиск с `ALPHA` | §7 |
 | Состояния `discovered`/`responded`/`failed` | §7.2 |
 | Условие остановки по `responded.closest(k)` | §7.3 |
@@ -1158,30 +1265,35 @@ IPv4 → `net.IP.To4().String()`, IPv6 → каноническая форма R
 | Псевдонимы с нормализацией | §8.7 |
 | Отказ хранителя | §8.3, §11.2 |
 | `Stop()` сохраняет итоговое состояние | §3.3, §8.5, §12 |
-| Ограничения модели | §11 |
+| AKE: mutual auth, `NodeID ↔ pubkey` | §5.5, §4.5, `Protocol.md` §16.7 |
+| AKE: транскрипт, вывод ключей | `Protocol.md` §16.7 |
+| AEAD, nonce, AAD | §3.1, `Protocol.md` §16.7.5 |
+| Replay в текущей/завершённой сессии | `Protocol.md` §16.7.5 |
+| DoS-устойчивость AKE | §3.3 |
+| Регрессия DHT через `SecureConn` | §2.2, §3.1, `Protocol.md` §16.7.5 |
+| Конфигурация `security_*` | §10.3, `Protocol.md` §11 |
+| pcap без открытого payload | §10.5, `docs/sprints/4.md` |
+| Модель угроз | `docs/Threat model.md` |
+| Ограничения модели | §11, `docs/Threat model.md` |
 | Расширяемость под TUNNEL/APP | §2, §14 |
 
 ---
 
-## 14. Что дальше: задел на этапы 4–5
+## 14. Что дальше: задел на этап 5
 
 Архитектура готова к развитию:
 
-- **Этап 4 (защищённый канал).** Добавляется `internal/security` с
-  TLS 1.3 mutual auth (упрощённый уровень) или собственный AKE
-  (продвинутый). Транспорт остаётся тем же, но оборачивается в
-  защищённый слой. Сервер уже умеет обрабатывать несколько RPC в
-  одном соединении — это пригодится для долгоживущего защищённого
-  канала. `NodeRecord.Verify()` уже проверяет подпись владельца,
-  что станет основой для аутентификации на уровне записей.
 - **Этап 5 (туннели).** Добавляется `internal/tunnel` с новыми типами
-  `TUNNEL_BUILD`, `TUNNEL_DATA`, `TUNNEL_ACK`, `TUNNEL_CLOSE`.
-  Заголовок кадра версии 1 уже содержит поле `flags`, которое
-  пригодится для признаков фрагментации. `FIND_VALUE` уже умеет
-  находить запись через DHT, что нужно для построения маршрута.
+  `TUNNEL_BUILD`, `TUNNEL_BUILD_OK`, `TUNNEL_BUILD_FAIL`,
+  `TUNNEL_DATA`, `TUNNEL_ACK`, `TUNNEL_CLOSE` (коды `0x0C–0x11` в
+  `frame.go`). Заголовок кадра версии 1 уже содержит поле `flags`,
+  которое пригодится для признаков фрагментации. `FIND_VALUE` уже
+  умеет находить запись через DHT, что нужно для построения
+  маршрута. `SecureConn` даёт end-to-end защиту между отправителем
+  и получателем поверх байтового туннеля.
 - **Прикладной слой.** `internal/application` получает `APP_MESSAGE`
   и `APP_FILE_CHUNK`; end-to-end шифрование укладывается поверх
   туннеля без изменения базового протокола.
 
 Ни одно из этих расширений не требует переписывания модулей,
-реализованных на этапах 1–3.
+реализованных на этапах 1–4.

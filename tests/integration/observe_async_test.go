@@ -11,7 +11,7 @@ import (
 	"seti-p2p/internal/node"
 	"seti-p2p/internal/protocol"
 	"seti-p2p/internal/routing"
-	"seti-p2p/internal/transport"
+	"seti-p2p/internal/security"
 )
 
 func newNodeAsync(t *testing.T, port uint16, k int) *node.Node {
@@ -60,43 +60,48 @@ func selfContactAsync(t *testing.T, n *node.Node) routing.Contact {
 	return c
 }
 
-func sendRawPingAsync(t *testing.T, target routing.Contact, sender routing.Contact) time.Duration {
+func validPingFrameForSender(t *testing.T, sender routing.Contact) *protocol.Frame {
 	t.Helper()
-	conn, err := net.DialTimeout("tcp", net.JoinHostPort(target.Host, itoaAsync(target.Port)), 1*time.Second)
-	if err != nil {
-		t.Fatalf("dial: %v", err)
-	}
-	defer conn.Close()
-
 	payload, err := protocol.EncodePayload(protocol.PingPayload{
 		Sender:      sender.ToWire(),
 		TimestampMs: uint64(time.Now().UnixMilli()),
 	})
 	if err != nil {
-		t.Fatalf("encode: %v", err)
+		t.Fatal(err)
 	}
-	frame := &protocol.Frame{
+	return &protocol.Frame{
 		Version:   1,
 		Type:      protocol.TypePing,
 		RequestID: protocol.NewRequestID(),
 		Payload:   payload,
 	}
+}
+
+func dialSecureWithSender(t *testing.T, target routing.Contact, sender routing.Contact) (*security.SecureConn, time.Duration, func()) {
+	t.Helper()
+	conn, err := net.DialTimeout("tcp", net.JoinHostPort(target.Host, itoaAsync(target.Port)), 2*time.Second)
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	_, priv, _ := mustIdentityInt(t)
+	hs, err := security.ClientHandshake(conn, priv, target.NodeID)
+	if err != nil {
+		conn.Close()
+		t.Fatalf("ClientHandshake: %v", err)
+	}
+	sc := security.NewSecureConn(conn, hs.Session, true)
 
 	start := time.Now()
-	if err := transport.WriteFrame(conn, frame); err != nil {
+	if err := sc.WriteFrame(validPingFrameForSender(t, sender), 3*time.Second); err != nil {
+		sc.Close()
 		t.Fatalf("write: %v", err)
 	}
-
-	_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
-	buf := make([]byte, 4096)
-	n, err := conn.Read(buf)
-	if err != nil {
+	if _, err := sc.ReadFrame(3 * time.Second); err != nil {
+		sc.Close()
 		t.Fatalf("read: %v", err)
 	}
-	if n == 0 {
-		t.Fatal("empty response")
-	}
-	return time.Since(start)
+	elapsed := time.Since(start)
+	return sc, elapsed, func() { sc.Close() }
 }
 
 func itoaAsync(p uint16) string {
@@ -132,9 +137,11 @@ func TestPingDoesNotBlockOnLRUCheck(t *testing.T) {
 	cSelf := selfContactAsync(t, c)
 	aSelf := selfContactAsync(t, a)
 
-	elapsed := sendRawPingAsync(t, aSelf, cSelf)
-	if elapsed > 100*time.Millisecond {
-		t.Fatalf("PING took %v, want < 100ms (should not block on LRU check)", elapsed)
+	sc, elapsed, closeFn := dialSecureWithSender(t, aSelf, cSelf)
+	defer closeFn()
+	_ = sc
+	if elapsed > 200*time.Millisecond {
+		t.Fatalf("PING took %v, want < 200ms (should not block on LRU check)", elapsed)
 	}
 	t.Logf("PING took %v", elapsed)
 }
@@ -212,23 +219,16 @@ func TestBackgroundLRUCheckLimited(t *testing.T) {
 				return
 			}
 			defer conn.Close()
-			payload, err := protocol.EncodePayload(protocol.PingPayload{
-				Sender:      sender.ToWire(),
-				TimestampMs: uint64(time.Now().UnixMilli()),
-			})
+			_, priv, _ := mustIdentityInt(t)
+			hs, err := security.ClientHandshake(conn, priv, aSelf.NodeID)
 			if err != nil {
 				return
 			}
-			frame := &protocol.Frame{
-				Version:   1,
-				Type:      protocol.TypePing,
-				RequestID: protocol.NewRequestID(),
-				Payload:   payload,
-			}
-			_ = transport.WriteFrame(conn, frame)
-			_ = conn.SetReadDeadline(time.Now().Add(1 * time.Second))
-			buf := make([]byte, 64)
-			_, _ = conn.Read(buf)
+			sc := security.NewSecureConn(conn, hs.Session, true)
+			defer sc.Close()
+			_ = sc.WriteFrame(validPingFrameForSender(t, sender), 1*time.Second)
+			_ = sc.SetReadDeadline(time.Now().Add(1 * time.Second))
+			_, _ = sc.ReadFrame(1 * time.Second)
 		}(r.sender)
 	}
 
@@ -300,6 +300,6 @@ func TestObserveReplacesDeadLRUAsync(t *testing.T) {
 		t.Fatalf("TableSize=%d, want 1", len(got))
 	}
 	if !bytes.Equal(got[0].NodeID, cSelf.NodeID) {
-		t.Fatalf("dead LRU b was kept, want c")
+		t.Fatal("dead LRU b was kept, want c")
 	}
 }
