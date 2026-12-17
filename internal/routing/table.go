@@ -2,16 +2,54 @@ package routing
 
 import (
 	"errors"
+	"net"
 	"sort"
+	"strings"
 	"sync"
 )
 
+// ErrSubnetQuotaExceeded is returned when a bucket already holds MaxPerSubnet contacts from the same subnet (E7-8).
+var ErrSubnetQuotaExceeded = errors.New("subnet quota exceeded")
+
 type RoutingTable struct {
-	LocalID []byte
-	KBucket int
+	LocalID      []byte
+	KBucket      int
+	MaxPerSubnet int
 
 	mu      sync.Mutex
 	buckets [256]*Bucket
+}
+
+// SetMaxPerSubnet configures the per-bucket Sybil subnet quota (0 disables the limit).
+func (rt *RoutingTable) SetMaxPerSubnet(limit int) {
+	rt.mu.Lock()
+	defer rt.mu.Unlock()
+	if limit < 0 {
+		limit = 0
+	}
+	rt.MaxPerSubnet = limit
+}
+
+// SubnetOfHost maps an IPv4 address to /24, IPv6 to /48, or hostname to host:<lower>.
+func SubnetOfHost(host string) string {
+	if host == "" {
+		return ""
+	}
+	ip := net.ParseIP(host)
+	if ip == nil {
+		return "host:" + strings.ToLower(host)
+	}
+	if v4 := ip.To4(); v4 != nil {
+		base := []byte{v4[0], v4[1], v4[2], 0}
+		return net.IP(base).String() + "/24"
+	}
+	v6 := ip.To16()
+	if v6 == nil {
+		return "host:" + strings.ToLower(host)
+	}
+	base := make([]byte, 16)
+	copy(base, v6[:6])
+	return net.IP(base).String() + "/48"
 }
 
 func NewRoutingTable(localID []byte, k int) *RoutingTable {
@@ -43,11 +81,30 @@ func (rt *RoutingTable) observeLocked(c Contact) (checkLRU bool, lru Contact, ad
 	if found {
 		return false, Contact{}, updated, old, nil
 	}
+	if rt.MaxPerSubnet > 0 {
+		sub := SubnetOfHost(c.Host)
+		if sub != "" && rt.countSubnetInBucketLocked(b, sub, nil) >= rt.MaxPerSubnet {
+			return false, Contact{}, false, Contact{}, ErrSubnetQuotaExceeded
+		}
+	}
 	if b.Len() < rt.KBucket {
 		return false, Contact{}, false, Contact{}, b.Add(c)
 	}
 	lru, _ = b.LRU()
 	return true, lru, false, Contact{}, nil
+}
+
+func (rt *RoutingTable) countSubnetInBucketLocked(b *Bucket, subnet string, excludeID []byte) int {
+	cnt := 0
+	for _, existing := range b.contacts {
+		if len(excludeID) > 0 && bytesEqual(existing.NodeID, excludeID) {
+			continue
+		}
+		if SubnetOfHost(existing.Host) == subnet {
+			cnt++
+		}
+	}
+	return cnt
 }
 
 func (rt *RoutingTable) Observe(c Contact) (checkLRU bool, lru Contact, addressChanged bool, oldContact Contact, err error) {
@@ -73,7 +130,14 @@ func (rt *RoutingTable) ReplaceIfDead(nodeID []byte, fresh Contact) {
 	if idx < 0 {
 		return
 	}
-	rt.buckets[idx].ReplaceByID(nodeID, fresh)
+	b := rt.buckets[idx]
+	if rt.MaxPerSubnet > 0 {
+		sub := SubnetOfHost(fresh.Host)
+		if sub != "" && rt.countSubnetInBucketLocked(b, sub, nodeID) >= rt.MaxPerSubnet {
+			return
+		}
+	}
+	b.ReplaceByID(nodeID, fresh)
 }
 
 func (rt *RoutingTable) TouchVerified(nodeID []byte, verifiedMs uint64) {

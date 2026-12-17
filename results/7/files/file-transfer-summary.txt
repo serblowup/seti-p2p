@@ -1,0 +1,7 @@
+stage=7 E7-4 file transfer over 3-relay E2E tunnel (N=21, K=4, reps=5)
+
+size     runs  ok    dur_med_ms  goodput_med_kbps  goodput_mean_kbps  overhead_mean
+1KiB        5  5/5         13.0              76.9               78.2          0.806
+64KiB       5  5/5         23.0            2782.6             2714.9          0.344
+256KiB      5  5/5         75.0            3413.3             3387.1          0.341
+1MiB        5  5/5        227.0            4511.0             4275.5          0.340

@@ -1,0 +1,132 @@
+# Restricted underlay topology for E7-5:
+# Three isolated Docker networks (net_a, net_b, net_c) bridged only by gateway-ab and gateway-bc.
+# Direct IP connectivity between net_a and net_c (or net_a and net_b) is physically blocked.
+x-node-base: &node-base
+  build:
+    context: .
+    dockerfile: Dockerfile
+  environment: &common-env
+    SETI_STATE_DIR: /data
+    SETI_LISTEN_HOST: 0.0.0.0
+    SETI_K_BUCKET_SIZE: "4"
+    SETI_ALPHA: "3"
+    SETI_TTL_SECONDS: "180"
+    SETI_CONNECT_TIMEOUT_MS: "3000"
+    SETI_READ_TIMEOUT_MS: "5000"
+    SETI_PING_TIMEOUT_MS: "5000"
+    SETI_WRITE_TIMEOUT_MS: "5000"
+    SETI_SECURITY_ENABLED: "true"
+    SETI_SECURITY_AEAD: "aes-gcm"
+    SETI_TUNNEL_MIN_RELAYS: "3"
+    SETI_TUNNEL_MAX_HOPS: "5"
+
+services:
+  gateway-ab:
+    <<: *node-base
+    networks: [net_a, net_b]
+    environment:
+      <<: *common-env
+      SETI_LISTEN_PORT: "9201"
+      SETI_ADVERTISE_HOST: "gateway-ab"
+      SETI_BOOTSTRAP_PEERS: ""
+
+  gateway-bc:
+    <<: *node-base
+    depends_on: [gateway-ab]
+    networks: [net_b, net_c]
+    environment:
+      <<: *common-env
+      SETI_LISTEN_PORT: "9202"
+      SETI_ADVERTISE_HOST: "gateway-bc"
+      SETI_BOOTSTRAP_PEERS: "gateway-ab:9201"
+
+  node-a1:
+    <<: *node-base
+    depends_on: [gateway-ab]
+    networks: [net_a]
+    environment:
+      <<: *common-env
+      SETI_LISTEN_PORT: "9211"
+      SETI_ADVERTISE_HOST: "node-a1"
+      SETI_BOOTSTRAP_PEERS: "gateway-ab:9201"
+
+  node-a2:
+    <<: *node-base
+    depends_on: [gateway-ab]
+    networks: [net_a]
+    environment:
+      <<: *common-env
+      SETI_LISTEN_PORT: "9212"
+      SETI_ADVERTISE_HOST: "node-a2"
+      SETI_BOOTSTRAP_PEERS: "gateway-ab:9201"
+
+  node-a3:
+    <<: *node-base
+    depends_on: [gateway-ab]
+    networks: [net_a]
+    environment:
+      <<: *common-env
+      SETI_LISTEN_PORT: "9213"
+      SETI_ADVERTISE_HOST: "node-a3"
+      SETI_BOOTSTRAP_PEERS: "gateway-ab:9201"
+
+  node-b1:
+    <<: *node-base
+    depends_on: [gateway-ab]
+    networks: [net_b]
+    environment:
+      <<: *common-env
+      SETI_LISTEN_PORT: "9221"
+      SETI_ADVERTISE_HOST: "node-b1"
+      SETI_BOOTSTRAP_PEERS: "gateway-ab:9201"
+
+  node-b2:
+    <<: *node-base
+    depends_on: [gateway-bc]
+    networks: [net_b]
+    environment:
+      <<: *common-env
+      SETI_LISTEN_PORT: "9222"
+      SETI_ADVERTISE_HOST: "node-b2"
+      SETI_BOOTSTRAP_PEERS: "gateway-bc:9202"
+
+  node-c1:
+    <<: *node-base
+    depends_on: [gateway-bc]
+    networks: [net_c]
+    environment:
+      <<: *common-env
+      SETI_LISTEN_PORT: "9231"
+      SETI_ADVERTISE_HOST: "node-c1"
+      SETI_BOOTSTRAP_PEERS: "gateway-bc:9202"
+
+  node-c2:
+    <<: *node-base
+    depends_on: [gateway-bc]
+    networks: [net_c]
+    environment:
+      <<: *common-env
+      SETI_LISTEN_PORT: "9232"
+      SETI_ADVERTISE_HOST: "node-c2"
+      SETI_BOOTSTRAP_PEERS: "gateway-bc:9202"
+
+  node-c3:
+    <<: *node-base
+    depends_on: [gateway-bc]
+    networks: [net_c]
+    environment:
+      <<: *common-env
+      SETI_LISTEN_PORT: "9233"
+      SETI_ADVERTISE_HOST: "node-c3"
+      SETI_BOOTSTRAP_PEERS: "gateway-bc:9202"
+
+networks:
+  net_a:
+    driver: bridge
+    internal: true
+  net_b:
+    driver: bridge
+    internal: true
+  net_c:
+    driver: bridge
+    internal: true

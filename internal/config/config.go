@@ -19,6 +19,8 @@ type Contact struct {
 type Config struct {
 	StateDir      string    `json:"state_dir"`
 	ListenHost    string    `json:"listen_host"`
+	// AdvertiseHost overrides the host advertised in SelfContact (useful in Docker networks where ListenHost is 0.0.0.0).
+	AdvertiseHost string    `json:"advertise_host,omitempty"`
 	ListenPort    uint16    `json:"listen_port"`
 	BootstrapPeers []Contact `json:"bootstrap_peers"`
 	NodeIDBits    int       `json:"node_id_bits"`
@@ -49,6 +51,17 @@ type Config struct {
 	ResultsDir       string `json:"results_dir"`
 	TunnelExperiment bool   `json:"tunnel_experiment"`
 	NetworkSize      int    `json:"network_size"`
+
+	// Stage 7 file transfer settings (E7-3, E7-4).
+	FileTransferEnabled bool   `json:"file_transfer_enabled"`
+	FileChunkBytes      int    `json:"file_chunk_bytes"`
+	FileMaxBytes        int64  `json:"file_max_bytes"`
+	FileDir             string `json:"file_dir"`
+	FileTimeoutMs       int    `json:"file_timeout_ms"`
+
+	// Stage 7 Sybil/Eclipse defense toggles (E7-3, E7-8).
+	SybilMaxPerSubnet   int `json:"sybil_max_per_subnet"`
+	LookupDisjointPaths int `json:"lookup_disjoint_paths"`
 }
 
 func Default() Config {
@@ -72,9 +85,15 @@ func Default() Config {
 		TunnelMaxHops:         5,
 		TunnelTTLSeconds:      120,
 		TunnelAckTimeoutMs:    3000,
-		TunnelPoolSize:        3,
+		TunnelPoolSize:         3,
 		TunnelDegradeThreshold: 2,
-		ResultsDir:            "results",
+		ResultsDir:             "results",
+		FileTransferEnabled:    true,
+		FileChunkBytes:         32768,
+		FileMaxBytes:           10 * 1024 * 1024,
+		FileTimeoutMs:          30000,
+		SybilMaxPerSubnet:      0,
+		LookupDisjointPaths:    1,
 	}
 }
 
@@ -104,6 +123,9 @@ func applyEnv(cfg *Config) error {
 	}
 	if v := os.Getenv("SETI_LISTEN_HOST"); v != "" {
 		cfg.ListenHost = v
+	}
+	if v := os.Getenv("SETI_ADVERTISE_HOST"); v != "" {
+		cfg.AdvertiseHost = v
 	}
 	if v := os.Getenv("SETI_LISTEN_PORT"); v != "" {
 		p, err := strconv.Atoi(v)
@@ -187,6 +209,52 @@ func applyEnv(cfg *Config) error {
 			return fmt.Errorf("SETI_NETWORK_SIZE=%q: invalid int", v)
 		}
 		cfg.NetworkSize = n
+	}
+	// Stage 7 environment overrides for file transfer and Sybil/Eclipse defenses.
+	if v := os.Getenv("SETI_FILE_TRANSFER_ENABLED"); v != "" {
+		b, err := strconv.ParseBool(v)
+		if err != nil {
+			return fmt.Errorf("SETI_FILE_TRANSFER_ENABLED=%q: invalid bool", v)
+		}
+		cfg.FileTransferEnabled = b
+	}
+	if v := os.Getenv("SETI_FILE_CHUNK_BYTES"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil {
+			return fmt.Errorf("SETI_FILE_CHUNK_BYTES=%q: invalid int", v)
+		}
+		cfg.FileChunkBytes = n
+	}
+	if v := os.Getenv("SETI_FILE_MAX_BYTES"); v != "" {
+		n, err := strconv.ParseInt(v, 10, 64)
+		if err != nil {
+			return fmt.Errorf("SETI_FILE_MAX_BYTES=%q: invalid int64", v)
+		}
+		cfg.FileMaxBytes = n
+	}
+	if v := os.Getenv("SETI_FILE_DIR"); v != "" {
+		cfg.FileDir = v
+	}
+	if v := os.Getenv("SETI_FILE_TIMEOUT_MS"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil {
+			return fmt.Errorf("SETI_FILE_TIMEOUT_MS=%q: invalid int", v)
+		}
+		cfg.FileTimeoutMs = n
+	}
+	if v := os.Getenv("SETI_SYBIL_MAX_PER_SUBNET"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil {
+			return fmt.Errorf("SETI_SYBIL_MAX_PER_SUBNET=%q: invalid int", v)
+		}
+		cfg.SybilMaxPerSubnet = n
+	}
+	if v := os.Getenv("SETI_LOOKUP_DISJOINT_PATHS"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil {
+			return fmt.Errorf("SETI_LOOKUP_DISJOINT_PATHS=%q: invalid int", v)
+		}
+		cfg.LookupDisjointPaths = n
 	}
 	return nil
 }
@@ -278,6 +346,23 @@ func (c Config) Validate() error {
 	}
 	if c.TunnelExperiment && c.ResultsDir == "" {
 		return fmt.Errorf("results_dir must be set when tunnel_experiment=true")
+	}
+	// Validate Stage 7 file transfer limits (keep chunks safely below MAX_FRAME_PAYLOAD after JSON+base64+AEAD).
+	if c.FileChunkBytes < 1024 || c.FileChunkBytes > 49152 {
+		return fmt.Errorf("file_chunk_bytes must be in [1024, 49152], got %d", c.FileChunkBytes)
+	}
+	if c.FileMaxBytes < 1024 {
+		return fmt.Errorf("file_max_bytes must be >= 1024, got %d", c.FileMaxBytes)
+	}
+	if c.FileTimeoutMs < 100 {
+		return fmt.Errorf("file_timeout_ms must be >= 100, got %d", c.FileTimeoutMs)
+	}
+	// Validate Stage 7 Sybil/Eclipse defense parameters.
+	if c.SybilMaxPerSubnet < 0 {
+		return fmt.Errorf("sybil_max_per_subnet must be >= 0, got %d", c.SybilMaxPerSubnet)
+	}
+	if c.LookupDisjointPaths < 1 || c.LookupDisjointPaths > 8 {
+		return fmt.Errorf("lookup_disjoint_paths must be in [1, 8], got %d", c.LookupDisjointPaths)
 	}
 	for i, p := range c.BootstrapPeers {
 		if p.NodeID != "" {

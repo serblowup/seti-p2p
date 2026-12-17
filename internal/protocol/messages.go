@@ -151,6 +151,42 @@ type AppAckPayload struct {
 	DeliveredAtMs uint64   `json:"delivered_at_ms"`
 }
 
+// FileMetaPayload carries validated metadata initiating an E2E file transfer (E7-4).
+type FileMetaPayload struct {
+	TransferID  [16]byte `json:"transfer_id"`
+	FileName    string   `json:"file_name"`
+	FileSize    int64    `json:"file_size"`
+	ChunkSize   int      `json:"chunk_size"`
+	TotalChunks int      `json:"total_chunks"`
+	SHA256      []byte   `json:"sha256"`
+	SentAtMs    uint64   `json:"sent_at_ms"`
+}
+
+// FileChunkPayload carries one numbered chunk and its per-chunk SHA-256 digest.
+type FileChunkPayload struct {
+	TransferID  [16]byte `json:"transfer_id"`
+	ChunkIndex  int      `json:"chunk_index"`
+	Data        []byte   `json:"data"`
+	ChunkSHA256 []byte   `json:"chunk_sha256"`
+}
+
+// FileAckPayload confirms receipt of metadata (ChunkIndex == -1) or a chunk.
+type FileAckPayload struct {
+	TransferID [16]byte `json:"transfer_id"`
+	ChunkIndex int      `json:"chunk_index"`
+	OK         bool     `json:"ok"`
+	Complete   bool     `json:"complete,omitempty"`
+	Error      string   `json:"error,omitempty"`
+}
+
+// FileEnvelope multiplexes file transfer messages inside TunnelKindFile frames.
+type FileEnvelope struct {
+	Subtype uint8             `json:"subtype"`
+	Meta    *FileMetaPayload  `json:"meta,omitempty"`
+	Chunk   *FileChunkPayload `json:"chunk,omitempty"`
+	Ack     *FileAckPayload   `json:"ack,omitempty"`
+}
+
 func decodeStrict(b []byte, v any) error {
 	dec := json.NewDecoder(bytes.NewReader(b))
 	dec.DisallowUnknownFields()
@@ -281,6 +317,13 @@ func DecodeAppMessage(b []byte) (AppMessagePayload, error) {
 
 func DecodeAppAck(b []byte) (AppAckPayload, error) {
 	var p AppAckPayload
+	err := decodeStrict(b, &p)
+	return p, err
+}
+
+// DecodeFileEnvelope strictly decodes a FileEnvelope payload.
+func DecodeFileEnvelope(b []byte) (FileEnvelope, error) {
+	var p FileEnvelope
 	err := decodeStrict(b, &p)
 	return p, err
 }

@@ -13,6 +13,7 @@ const (
 	TunnelKindApp       uint8 = 0x01
 	TunnelKindHandshake uint8 = 0x02
 	TunnelKindRaw       uint8 = 0x03
+	TunnelKindFile      uint8 = 0x04
 )
 
 func BuildE2EClient(ctx context.Context, tunnelID [16]byte, sender TunnelDataSender, selfPriv ed25519.PrivateKey, expectedPeerID []byte, conn *TunnelConn) (*security.Session, error) {

@@ -44,17 +44,85 @@ type Lookup struct {
 }
 
 func (l *Lookup) Run(ctx context.Context, target []byte) LookupResult {
+	paths := l.Cfg.LookupDisjointPaths
+	if paths <= 1 || len(l.InitialCandidates) < 2 {
+		return l.runSinglePath(ctx, target, l.InitialCandidates)
+	}
+	if paths > len(l.InitialCandidates) {
+		paths = len(l.InitialCandidates)
+	}
+
+	// Partition initial candidates into disjoint subsets to resist Eclipse isolation (E7-8).
+	start := time.Now()
+	subsets := make([][]routing.Contact, paths)
+	for i, c := range l.InitialCandidates {
+		subsets[i%paths] = append(subsets[i%paths], c)
+	}
+
+	subResults := make([]LookupResult, paths)
+	var wg sync.WaitGroup
+	for p := 0; p < paths; p++ {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			subResults[idx] = l.runSinglePath(ctx, target, subsets[idx])
+		}(p)
+	}
+	wg.Wait()
+
+	merged := LookupResult{Target: target}
+	seenClosest := make(map[string]routing.Contact)
+	seenDisc := make(map[string]struct{})
+	for _, sr := range subResults {
+		if sr.Success {
+			merged.Success = true
+		}
+		merged.RPCs += sr.RPCs
+		merged.Timeouts += sr.Timeouts
+		merged.Responded += sr.Responded
+		if sr.Iterations > merged.Iterations {
+			merged.Iterations = sr.Iterations
+		}
+		merged.Trace = append(merged.Trace, sr.Trace...)
+		for _, c := range sr.Closest {
+			seenClosest[key(c.NodeID)] = c
+		}
+		for _, c := range sr.Discovered {
+			k := key(c.NodeID)
+			if _, ok := seenDisc[k]; !ok {
+				seenDisc[k] = struct{}{}
+				merged.Discovered = append(merged.Discovered, c)
+			}
+		}
+	}
+	closest := make([]routing.Contact, 0, len(seenClosest))
+	for _, c := range seenClosest {
+		closest = append(closest, c)
+	}
+	sort.SliceStable(closest, func(i, j int) bool {
+		return routing.XorDistance(closest[i].NodeID, target).Cmp(
+			routing.XorDistance(closest[j].NodeID, target)) < 0
+	})
+	if len(closest) > l.Cfg.KBucketSize {
+		closest = closest[:l.Cfg.KBucketSize]
+	}
+	merged.Closest = closest
+	merged.DurationMs = time.Since(start).Milliseconds()
+	return merged
+}
+
+func (l *Lookup) runSinglePath(ctx context.Context, target []byte, initial []routing.Contact) LookupResult {
 	start := time.Now()
 	res := LookupResult{Target: target}
 
-	if len(l.InitialCandidates) == 0 {
+	if len(initial) == 0 {
 		res.DurationMs = time.Since(start).Milliseconds()
 		return res
 	}
 
 	queried := map[string]bool{}
 	failed := map[string]bool{}
-	all := newCandidateSet(l.InitialCandidates)
+	all := newCandidateSet(initial)
 
 	var iteration int
 	for {

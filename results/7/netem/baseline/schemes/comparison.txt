@@ -1,0 +1,2 @@
+scheme       N   K  A  conv_ok  conv_med_ms  avg_cnt  avg_bkt  nondegen  lookups  rpcs_avg  iters_avg  dur_med  dur_p95
+star        20   4  3  1/1          14994.0     8.30     4.05  PASS      30/30        6.87       2.30     3.00     4.00

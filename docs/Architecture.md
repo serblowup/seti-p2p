@@ -1,7 +1,7 @@
 # Архитектура seti-p2p
 
 **Документ:** описание архитектуры узла оверлейной P2P-сети и принятых
-инженерных решений на этапах 1–5 курсовой работы.
+инженерных решений на этапах 1–7 курсовой работы.
 
 ---
 
@@ -10,7 +10,7 @@
 ### 1.1. Что реализовано
 
 `seti-p2p` — узел децентрализованной оверлейной P2P-сети поверх TCP/IP.
-На этапах 1–5 реализованы:
+На этапах 1–7 реализованы:
 
 - TCP-сервер и клиент с собственным кадрированием;
 - строгая JSON-сериализация payload;
@@ -73,16 +73,29 @@
   поверх `TunnelConn`, прикладные сообщения с дедупликацией и ACK,
   выбор кандидатов `random`/`rating` с `selector-log.jsonl`, пул из 3
   туннелей и автоматическое восстановление после отказа ретранслятора
-  (см. `docs/Tunnel protocol.md` и `docs/sprints/5.md`).
+  (см. `docs/Tunnel protocol.md` и `docs/sprints/5.md`);
+- **этап 6:** масштабируемый стенд `N = 20–21, K = 4` (`Dockerfile`,
+  `docker-compose.yml`, `cmd/stand/`, `scripts/stage6_run.sh`), проверка
+  операционной сходимости, сравнение 4 bootstrap-схем, работа без
+  bootstrap и автоматические инъекции отказов (хранитель, кандидат
+  lookup, ретранслятор);
+- **этап 7:** передача файлов поверх E2E-туннеля (`internal/node/file.go`:
+  `FileState`, `SendFile`/`SendFileVia`, `deliverFilePayload`,
+  `CleanupExpiredFileTransfers`, кадры `0x14–0x17`, `TunnelKindFile = 0x04`),
+  ограниченный underlay (`docker-compose.underlay.yml`,
+  `scripts/underlay_experiment.sh`), управляемая деградация `tc/netem`
+  (`scripts/netem_experiment.sh`), профилирование ретрансляторов
+  (`cmd/stand/stage7_profile.go`), квота подсети `SetMaxPerSubnet` в
+  `RoutingTable`, независимые пути `LookupDisjointPaths` в `dht.Lookup`
+  (`cmd/stand/stage7_sybil.go`) и полная регрессия
+  (`scripts/stage7_regression.sh`).
 
 ### 1.2. Что не реализовано (границы этапов)
 
-На этапах 1–5 **не реализованы**:
+На этапах 1–7 **не реализованы**:
 
-- передача файлов, ограниченный underlay и управляемая деградация
-  `tc/netem` (этап 7);
 - сводная статистическая обработка и графики (этап 8);
-- защита от Sybil/Eclipse за пределами ограниченности k-bucket;
+- защита от распределённой Sybil-атаки со множеством независимых подсетей;
 - глобальная согласованность записей (quorum, vector clock, anti-entropy);
 - NAT traversal.
 
@@ -116,51 +129,62 @@
 ```text
 seti-p2p/
 ├── cmd/
-│   └── node/
-│       └── main.go           # точка входа: конфиг, запуск, bootstrap,
-│                             # seed self-lookup, publish-self,
-│                             # put-record, get-key, get-alias,
-│                             # send-message-to, require-e2e
+│   ├── node/
+│   │   └── main.go           # точка входа: конфиг, запуск, bootstrap,
+│   │                         # seed self-lookup, publish-self,
+│   │                         # put-record, get-key, get-alias,
+│   │                         # send-message-to, require-e2e,
+│   │                         # send-file, send-file-to
+│   └── stand/
+│       ├── main.go           # оркестратор стенда этапов 6–7
+│       ├── schemes.go        # сравнение 4 bootstrap-схем (этап 6)
+│       ├── nobootstrap_failures.go # работа без bootstrap и инъекции отказов
+│       ├── stage7_files.go   # замеры передачи файлов поверх E2E (этап 7)
+│       ├── stage7_profile.go # сравнение random vs rating (этап 7)
+│       └── stage7_sybil.go   # сценарии Sybil/Eclipse (этап 7)
 ├── docs/
 │   ├── Architecture.md       # этот документ
 │   ├── Protocol.md           # спецификация протокола
-│   ├── Tunnel protocol.md    # спецификация туннельного протокола (этап 5)
+│   ├── Tunnel protocol.md    # спецификация туннельного протокола (этапы 5, 7)
 │   ├── Node record.md        # формат подписанной адресной записи
-│   ├── Threat model.md       # модель угроз (этапы 1–5)
+│   ├── Threat model.md       # модель угроз (этапы 1–7)
 │   ├── Serialization comparison.md
+│   ├── Stage 7 experiment plan.md # план расширений и гипотезы (этап 7)
 │   └── sprints/
 │       ├── 1.md
 │       ├── 2.md
 │       ├── 3.md
 │       ├── 4.md
-│       └── 5.md
+│       ├── 5.md
+│       ├── 6.md
+│       └── 7.md
 ├── internal/
 │   ├── config/               # парсинг конфигурации + env + Validate
-│   │                         # (включая tunnel_*, network_size, node_id pinning)
+│   │                         # (вкл. tunnel_*, file_*, sybil_*, lookup_disjoint_paths)
 │   ├── identity/             # Ed25519, NodeID, загрузка/сохранение ключей,
 │   │                         # сверка pub/priv при load
 │   ├── netutil/              # ValidateHostPort: IPv4/IPv6/hostname,
 │   │                         # нормализация адресов
-│   ├── protocol/             # кадр, типы (0x01–0x13, 0x7F), JSON-кодеки,
-│   │                         # AKE_*, TUNNEL_*, APP_* payload-схемы
+│   ├── protocol/             # кадр, типы (0x01–0x17, 0x7F), JSON-кодеки,
+│   │                         # AKE_*, TUNNEL_*, APP_*, FileEnvelope
 │   ├── routing/              # Contact, XOR, k-bucket, RoutingTable
-│   │                         # (sync.Mutex, TouchOrUpdate, addressChanged)
+│   │                         # (sync.Mutex, TouchOrUpdate, SetMaxPerSubnet)
 │   ├── transport/            # TCP-соединения, RPC-клиент, remainingTimeout,
 │   │                         # WriteFrameWithDeadline, HopError
 │   ├── security/             # AKE: Ed25519 + X25519 + HKDF-SHA-256
 │   │                         # + AES-256-GCM, SecureConn, replay-cache
-│   ├── dht/                  # итеративный FIND_NODE lookup (lookup.go)
-│   │                         # итеративный FIND_VALUE (find_value.go)
-│   │                         # responded vs discovered, failed, len < k
+│   ├── dht/                  # итеративный FIND_NODE lookup (lookup.go,
+│   │                         # LookupDisjointPaths), FIND_VALUE (find_value.go)
 │   ├── store/                # NodeRecord (record.go, MaxRecordBytes, equal-seq)
 │   │                         # локальное хранилище (store.go)
-│   ├── node/                 # узел: сервер, PING/FIND_NODE/STORE/FIND_VALUE,
-│   │                         # TUNNEL_*/APP_* обработчики, bootstrap с pinning,
+│   ├── node/                 # узел: сервер, RPC-обработчики, bootstrap с pinning,
 │   │                         # observeAsync/Sync + lruCheckSem, Lookup,
 │   │                         # Put/Get/PutAlias/GetAlias, ownRecords, republish,
-│   │                         # BuildTunnel, EnsurePool, SendMessage
-│   └── tunnel/               # этап 5: route, fsm, manager, tunnel, tunnel_conn,
-│                             # e2e, dedup, profile, store, selector
+│   │                         # BuildTunnel, EnsurePool, SendMessage (app.go),
+│   │                         # передача файлов (file.go: FileState, SendFile,
+│   │                         # SendFileVia, deliverFilePayload, CleanupExpiredFileTransfers)
+│   └── tunnel/               # этап 5/7: route, fsm, manager, tunnel, tunnel_conn,
+│                             # e2e (TunnelKindFile=0x04), dedup, profile, store, selector
 ├── scripts/
 │   ├── demo.sh                    # интерактивный запуск сети + lookup
 │   ├── lookup.sh                  # серия контрольных lookup + CSV
@@ -170,27 +194,40 @@ seti-p2p/
 │   ├── compare_bootstrap_schemes.sh # сводка в bootstrap-comparison.txt
 │   ├── store_experiment.sh        # эксперимент STORE / FIND_VALUE + отказ хранителя
 │   ├── security_experiment.sh     # pcap без открытого payload (этап 4)
-│   └── tunnel_experiment.sh       # recovery, pool, rating, pcap (этап 5)
+│   ├── tunnel_experiment.sh       # recovery, pool, rating, pcap (этап 5)
+│   ├── stage6_run.sh              # оркестратор прогонов этапов 6–7
+│   ├── underlay_experiment.sh     # ограниченный underlay на 3 Docker-сетях (этап 7)
+│   ├── netem_experiment.sh        # 4 профиля tc/netem с trap очистки (этап 7)
+│   └── stage7_regression.sh       # полная регрессия (этап 7)
 ├── results/
 │   ├── 1/                   # serialization-sizes.txt, serialization-bench.txt
 │   ├── 2/                   # <scheme>-lookups.*, bootstrap-schemes/
 │   ├── 3/                   # <scheme>-store.csv, <scheme>-store.txt
 │   ├── 4/                   # secure.pcap, payload.bin|payload.txt, tcpdump.err
-│   └── 5/                   # tunnel-recovery.*, tunnel-pool.*, rating-*.jsonl,
-│                            # selector-log.jsonl, tunnel-relay.pcap, tunnel-pcap.*
+│   ├── 5/                   # tunnel-recovery.*, tunnel-pool.*, rating-*.jsonl,
+│   │                        # selector-log.jsonl, tunnel-relay.pcap, tunnel-pcap.*
+│   ├── 6/                   # manifest.json, run-*/, schemes/, no-bootstrap/, failures/
+│   └── 7/                   # files/, underlay/, netem/, relay-profile/,
+│                            # sybil-eclipse/, regression-report.json, regression-summary.txt
+├── Dockerfile
+├── docker-compose.yml            # 20 узлов node-01..node-20 (этап 6)
+├── docker-compose.underlay.yml   # 3 изолированные сети + 2 шлюза (этап 7)
 └── tests/
-    ├── unit/                 # кадр, config, identity, bucket, payload,
+    ├── unit/                 # кадр, config, config_stage7, identity, bucket, payload,
     │                         # negative, negative_post_ake, rpc_timeout,
     │                         # pong_validation, routing, store, store_record,
     │                         # store_stage3_fixes, netutil,
     │                         # find_value_validation, ake, secure_conn,
-    │                         # security_helpers, tunnel_* (7 файлов)
+    │                         # security_helpers, tunnel_* (7 файлов),
+    │                         # file_transfer, sybil_eclipse
     └── integration/          # e2e, negative_sender, lookup_stop,
                               # observe, observe_async, address_update,
                               # STORE/FIND_VALUE, dht_ops, alias, republish,
                               # security, security_negative, bootstrap_pinning,
                               # tunnel, tunnel_e2e, app_message, tunnel_recovery,
-                              # tunnel_selector_log, tunnel_pool, helpers
+                              # tunnel_selector_log, tunnel_pool,
+                              # stage6_no_bootstrap, file_transfer,
+                              # relay_profile, sybil_eclipse, helpers
 ```
 
 Каталоги `security/` (с этапа 4) и `tunnel/` (с этапа 5) содержат рабочую
@@ -622,9 +659,17 @@ oldContact, err)`. При `addressChanged=true` `node.observe`:
 **Принято:** `RoutingTable` защищена `sync.Mutex`.
 
 Все публичные методы (`Observe`, `Promote`, `ReplaceIfDead`,
-`TouchVerified`, `Nearest`, `Snapshot`, `TotalContacts`) захватывают
-мьютекс. Внутренняя реализация `observeLocked` используется внутри уже
-захваченного мьютекса, чтобы избежать двойного захвата.
+`TouchVerified`, `Nearest`, `Snapshot`, `TotalContacts`, `SetMaxPerSubnet`)
+захватывают мьютекс. Внутренняя реализация `observeLocked` используется
+внутри уже захваченного мьютекса, чтобы избежать двойного захвата.
+
+### 6.6. Квота подсети в k-bucket (`SetMaxPerSubnet`, этап 7)
+
+Для ограничения Sybil-захвата k-bucket из одной подсети `RoutingTable`
+поддерживает метод `SetMaxPerSubnet(max int)` (из `cfg.SybilMaxPerSubnet`):
+в `observeLocked` и `ReplaceIfDead` подсчитывается число контактов той же
+подсети (`SubnetOfHost`: `/24` IPv4, `/48` IPv6) в целевом bucket, и при
+достижении лимита операция отклоняется с `ErrSubnetQuotaExceeded`.
 
 ---
 
@@ -726,6 +771,32 @@ oldContact, err)`. При `addressChanged=true` `node.observe`:
 
 Как и `Lookup`, `FindValue` не имеет доступа к `RoutingTable`.
 `node.Get` обрабатывает `Discovered` через `observeAsync`.
+
+### 7.6. Независимые пути поиска (`LookupDisjointPaths`, этап 7)
+
+В `internal/dht/lookup.go` реализована функция `LookupDisjointPaths`: при
+`lookup_disjoint_paths > 1` начальные кандидаты распределяются по `paths`
+непересекающимся подмножествам, каждое запускает собственный `Lookup.Run`,
+а результаты объединяются (`merged.Success = OR`, дедупликация `Closest` и
+`Discovered`, суммирование счётчиков RPC). Используется из
+`internal/node/lookup.go` для смягчения Eclipse-изоляции.
+
+### 7.7. Передача файлов поверх E2E-туннеля (`internal/node/file.go`, этап 7)
+
+Передача файлов реализована в `internal/node/file.go` без изменения
+базовых слоёв транспорта и DHT:
+
+- `FileState` хранит активные входящие сборки (`.part`-файлы, полученные
+  индексы блоков, метаданные и время обновления);
+- `SendFile` / `SendFileVia` разбивает файл на блоки `file_chunk_bytes`
+  (по умолчанию 32 КиБ), вычисляет поблочный и итоговый `SHA-256` и
+  отправляет кадры `FileEnvelope` (`0x14–0x17`) в `TunnelKindFile = 0x04`
+  поверх E2E-сессии;
+- `deliverFilePayload` санитизирует имя (`SanitizeFileName`), пишет строго
+  в `FileReceiveDir()`, дедуплицирует блоки, проверяет `SHA-256` и
+  атомарно переименовывает `.part` в итоговый файл;
+- `CleanupExpiredFileTransfers` (вызывается из `expireLoop`) удаляет
+  незавершённые `.part`-файлы по истечении `file_timeout_ms`.
 
 ---
 
@@ -1099,15 +1170,15 @@ hostname). Затем `Config.Validate()` проверяет диапазоны
 
 ## 11. Ограничения и риски
 
-### 11.1. Известные ограничения этапов 1–5
+### 11.1. Известные ограничения этапов 1–7
 
 | Ограничение | Причина | Влияние на интерпретацию |
 |---|---|---|
 | Нет глобальной согласованности | Осознанное ограничение модели (ТЗ §11.1) | Конкурирующие `Put` могут дать разные версии на разных хранителях |
-| Нет anti-entropy | Не входит в этапы 1–5 | Если `Put` не дошёл до хранителя, он не «догонит» |
-| Нет защиты от Sybil/Eclipse | Планируется как расширение этапа 7 | DHT не защищена от массового заполнения bucket |
-| Нет NAT traversal | Не входит в этапы 1–5 | Работает только в loopback/LAN |
-| Нет передачи файлов и `tc/netem` | Этап 7 | На этапе 5 реализованы текстовые прикладные сообщения через E2E-туннель |
+| Нет anti-entropy | Не входит в этапы 1–7 | Если `Put` не дошёл до хранителя, он не «догонит» |
+| Распределённый Sybil (много `/24`) | Квота `sybil_max_per_subnet` действует в пределах одной `/24`/`/48` подсети | Против распределённого атакующего требуются внешние механизмы (PoW / репутация) |
+| Нет NAT traversal | Не входит в этапы 1–7 | Работает в loopback/LAN/Docker-сетях |
+| Частичная передача файла при отказе ретранслятора | Незавершённый `.part` удаляется по `file_timeout_ms`, докачка с середины не реализована | При обрыве файла передача выполняется повторно |
 | `multi-seed` при `KILL_REPLICA=1` | Жертвой может стать seed-узел (`node-02..node-04`) | Цепочка seed-ов рвётся; victim 15/25 (60%) — ограничение модели, не дефект `FIND_VALUE` |
 | `AKE_INIT`/`AKE_RESP` открыты | Публичные поля по модели угроз | Наблюдатель видит `NodeID`, DER SPKI, X25519 pubkey, nonce, `session_id` |
 | Компрометация identity-ключа | Вне модели | Выдача себя за узел в будущих сессиях; прошлые сессии защищены эфемерными X25519 |
@@ -1255,7 +1326,7 @@ IPv4 → `net.IP.To4().String()`, IPv6 → каноническая форма R
 
 ---
 
-## 13. Соответствие требованиям ТЗ этапов 1–5
+## 13. Соответствие требованиям ТЗ этапов 1–7
 
 | Требование ТЗ | Где отражено |
 |---|---|
@@ -1302,16 +1373,21 @@ IPv4 → `net.IP.To4().String()`, IPv6 → каноническая форма R
 | Модель угроз | `docs/Threat model.md` |
 | Ограничения модели | §11, `docs/Threat model.md` |
 | Туннельная модель, FSM, 3 ретранслятора, E2E, пул, восстановление | `docs/Tunnel protocol.md`, `docs/sprints/5.md` |
+| Масштабирование `N = 20–21, K = 4`, 4 bootstrap-схемы, отказы | `cmd/stand/`, `docker-compose.yml`, `docs/sprints/6.md` |
+| Передача файлов, underlay, `tc/netem`, профиль, Sybil/Eclipse | §6.6, §7.6, §7.7, `docs/sprints/7.md` |
 
 ---
 
-## 14. Что дальше: задел на этапы 6–8
+## 14. Что дальше: задел на этапы 8–10
 
-Базовая система (транспорт, DHT, хранение, AKE/AEAD, многохоповый туннель с E2E, пулом и восстановлением) завершена. Далее:
+Базовая система и расширения этапов 1–7 (транспорт, DHT, хранение,
+AKE/AEAD, многохоповый туннель с E2E, масштабированный стенд, передача
+файлов, ограниченный underlay, `tc/netem`, профилирование ретрансляторов
+и контрмеры Sybil/Eclipse) завершены. Далее:
 
-- **Этап 6 (масштабирование).** Автоматизированный стенд `N = 20–21, K = 4` с `Dockerfile`/`docker-compose.yml`, сравнение 4 bootstrap-схем, проверка всех 6 критериев невырожденности, серии lookup и автоматические инъекции отказов (хранитель, кандидат lookup, активный ретранслятор).
-- **Этап 7 (расширения).** Передача файлов с SHA-256 (`APP_FILE_*`), ограниченный underlay (Docker-сети/`nftables`), управляемая деградация `tc/netem`, сравнительный анализ профилирования ретрансляторов и контрмеры Sybil/Eclipse.
-- **Этап 8 (эксперимент).** Сводные серии, `manifest.json`, статистическая обработка и графики.
+- **Этап 8 (эксперимент).** Сводные серии, `manifest.json`,
+  статистическая обработка и построение графиков из сырых CSV/JSON.
+- **Этапы 9–10.** Финальная документация/CI, репетиция чистого запуска и
+  защита.
 
-Ни одно из этих расширений не требует переписывания модулей,
-реализованных на этапах 1–5.
+Ни одно из этих расширений не требует переписывания базовых модулей.

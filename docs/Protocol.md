@@ -5,9 +5,11 @@
 Настоящий документ фиксирует формат кадра, набор типов сообщений, схемы
 payload, правила формирования `NodeID`, устройство таблицы маршрутизации
 Kademlia, алгоритм итеративного поиска узлов, хранение подписанных
-записей DHT, защищённый канал (AKE + AES-256-GCM) и туннельные кадры
-версии 1, реализованные в проекте `seti-p2p` на этапах 1–5. Детальная
-спецификация туннельного протокола вынесена в `docs/Tunnel protocol.md`.
+записей DHT, защищённый канал (AKE + AES-256-GCM), туннельные кадры
+версии 1, передачу файлов поверх E2E-туннеля (`0x14–0x17`) и контрмеры
+Sybil/Eclipse (`SetMaxPerSubnet`, `LookupDisjointPaths`), реализованные в
+проекте `seti-p2p` на этапах 1–7. Детальная спецификация туннельного
+протокола вынесена в `docs/Tunnel protocol.md`.
 
 Документ является **спецификацией реализации**: любое расхождение между
 этим текстом и кодом считается дефектом. Ссылки на модули даются явно:
@@ -215,13 +217,17 @@ Kademlia, алгоритм итеративного поиска узлов, х�
 | `0x11` | `TUNNEL_CLOSE` | инициатор → хопы | Закрытие туннеля |
 | `0x12` | `APP_MESSAGE` | инициатор → получатель | Прикладное сообщение поверх E2E-туннеля |
 | `0x13` | `APP_ACK` | получатель → инициатор | Подтверждение доставки прикладного сообщения |
+| `0x14` | `APP_FILE_META` (`TypeAppFileMeta`) | инициатор → получатель | Метаданные передачи файла (`FileMetaPayload`, этап 7) |
+| `0x15` | `APP_FILE_CHUNK` (`TypeAppFileChunk`) | инициатор → получатель | Номерной блок файла с `chunk_sha256` (`FileChunkPayload`, этап 7) |
+| `0x16` | `APP_FILE_ACK` (`TypeAppFileAck`) | получатель → инициатор | Подтверждение метаданных/блока/сборки файла (`FileAckPayload`, этап 7) |
+| `0x17` | `APP_FILE_COMPLETE` (`TypeAppFileComplete`) | получатель → инициатор | Завершение передачи и подтверждение итогового `SHA-256` (`FileAckPayload`, этап 7) |
 | `0x7F` | `ERROR` | ответ/уведомление | Ошибка протокола/обработки (опционально `failed_node_id`) |
 
-Коды `0x14–0x3F` резервируются для последующих расширений (например,
-`APP_FILE_*` на этапе 7). Подробные схемы кадров `0x0C–0x13` описаны в
-`docs/Tunnel protocol.md`. Изменение существующих кодов в версии 1 не
-допускается; получатель обязан отклонить неизвестный тип как ошибку
-протокола.
+Коды `0x18–0x3F` резервируются для последующих расширений. Подробные схемы
+кадров `0x0C–0x13` и `TunnelKindFile = 0x04` описаны в
+`docs/Tunnel protocol.md`; схемы `0x14–0x17` (`FileEnvelope`) приведены в
+§6.3.13. Изменение существующих кодов в версии 1 не допускается; получатель
+обязан отклонить неизвестный тип как ошибку протокола.
 
 Реализация: `internal/protocol/frame.go`.
 
@@ -452,6 +458,40 @@ XOR-расстояния до цели. Контакт отправителя и
 
 `code` — короткая машиночитаемая метка класса ошибки. `message` —
 человекочитаемое описание длиной не более 200 байт.
+
+#### 6.3.13. Передача файлов (`0x14–0x17`, `FileEnvelope`, этап 7)
+
+Передача файлов выполняется поверх сквозного E2E-туннеля в кадрах
+`TUNNEL_DATA` (`0x0F`) с `kind = TunnelKindFile` (`0x04`, см.
+`internal/tunnel/e2e.go`). Внутри зашифрованного E2E-полезного груза
+передаётся JSON-обёртка `FileEnvelope` (`internal/protocol/messages.go`):
+
+```json
+{
+  "frame_type": 20,
+  "meta":  { "transfer_id": "<16 байт>", "file_name": "report.bin", "file_size": 65536, "chunk_size": 32768, "total_chunks": 2, "sha256_hex": "<64 hex>" },
+  "chunk": { "transfer_id": "<16 байт>", "chunk_index": 0, "data": "<base64>", "chunk_sha256": "<64 hex>" },
+  "ack":   { "transfer_id": "<16 байт>", "chunk_index": 0, "ok": true, "complete": false, "sha256_ok": false, "error": "" }
+}
+```
+
+- `frame_type` принимает значения `TypeAppFileMeta` (`0x14`),
+  `TypeAppFileChunk` (`0x15`), `TypeAppFileAck` (`0x16`),
+  `TypeAppFileComplete` (`0x17`). В одном `FileEnvelope` заполняется
+  только одно из полей `meta` (`FileMetaPayload`), `chunk`
+  (`FileChunkPayload`) или `ack` (`FileAckPayload`).
+- Размер блока по умолчанию `file_chunk_bytes = 32768` (32 КиБ): после
+  base64-кодирования (`~43.7` КиБ), JSON-обёртки `FileEnvelope`,
+  E2E AES-256-GCM и обёртки `TunnelDataPayload` размер кадра гарантированно
+  укладывается в `MAX_FRAME_PAYLOAD = 65536`.
+- На приёмной стороне имя файла проходит санитизацию (`SanitizeFileName`),
+  запись выполняется строго внутри `FileReceiveDir()`, проверяются
+  поблочный `chunk_sha256` и итоговый `sha256_hex`, выполняется
+  дедупликация `chunk_index`, а незавершённые `.part`-файлы удаляются при
+  ошибке или по истечении `file_timeout_ms`.
+
+Реализация: `internal/protocol/frame.go`, `internal/protocol/messages.go`,
+`internal/tunnel/e2e.go`, `internal/node/file.go`.
 
 ---
 
@@ -779,6 +819,24 @@ listener'а), чтобы `pingContact` не завершался мгновен�
 - Обновление `Host/Port` контакта без подтверждения по `PING`
   (E2-7: при неудачном `pingContact` адрес откатывается на старый).
 
+### 10.7. Квота подсети в k-bucket (`SetMaxPerSubnet`, этап 7)
+
+Для снижения риска Sybil-захвата k-bucket из одной подсети `RoutingTable`
+поддерживает опциональную квоту `sybil_max_per_subnet`, задаваемую методом
+`SetMaxPerSubnet(n int)` (`0` — выключено):
+
+- `SubnetOfHost(host string)` определяет ключ подсети: `/24` для IPv4,
+  `/48` (первые 3 хекстета) для IPv6 или нормализованный hostname.
+- В `observeLocked` (при добавлении нового контакта в неполный bucket) и в
+  `ReplaceIfDead` (при замене мёртвого LRU-контакта) подсчитывается число
+  контактов из той же подсети в данном bucket.
+- Если квота достигнута, вставка или замена отклоняется с ошибкой
+  `ErrSubnetQuotaExceeded`, и атакующий не может занять более
+  `sybil_max_per_subnet` слотов в bucket с одного `/24` или `/48`.
+
+Реализация: `internal/routing/table.go`. Покрыто
+`TestSybilSubnetQuotaLimitsBucketCapture`.
+
 ---
 
 ## 11. Конфигурация узла
@@ -806,6 +864,13 @@ listener'а), чтобы `pingContact` не завершался мгновен�
 | `security_enabled` | bool | `true` | Защищённый канал; `false` отклоняется `Validate` |
 | `security_aead` | string | `"aes-gcm"` | AEAD; других значений нет |
 | `security_session_replay_lru` | int | `1024` | Размер bounded LRU `session_id`, ≥ 1 |
+| `file_transfer_enabled` | bool | `true` | Передача файлов поверх E2E-туннеля (этап 7) |
+| `file_chunk_bytes` | int | `32768` | Размер блока файла, `[1024, 49152]` |
+| `file_max_bytes` | int64 | `10485760` | Максимальный размер файла (10 МБ) |
+| `file_dir` | string | `state_dir/received-files` | Каталог сохранения принятых файлов |
+| `file_timeout_ms` | int | `30000` | Таймаут сборки файла до удаления `.part` |
+| `sybil_max_per_subnet` | int | `0` | Максимум контактов одной подсети в k-bucket (`0` = выкл.) |
+| `lookup_disjoint_paths` | int | `1` | Число независимых путей lookup (`1..8`) |
 
 **Валидация.** `config.Load` вызывает `applyEnv`, который возвращает
 ошибку при любом нераспарсенном `SETI_*`:
@@ -1041,6 +1106,26 @@ lookup target=<hex> success=<bool> rpcs=<N> iters=<N> timeouts=<N> duration=<N>m
 
 Реализация: `internal/dht/lookup.go`, `internal/node/lookup.go`,
 `cmd/node/main.go`.
+
+### 14.5. Независимые пути поиска (`LookupDisjointPaths`, этап 7)
+
+Для смягчения Eclipse-изоляции итеративного поиска при
+`lookup_disjoint_paths > 1` (`internal/dht/lookup.go`, вызывается из
+`internal/node/lookup.go`):
+
+1. Начальный набор кандидатов `InitialCandidates` (отсортированный по
+   XOR-расстоянию до цели) распределяется по `paths` непересекающимся
+   подмножествам по круговому принципу (`candidates[i]` → путь `i % paths`).
+2. Каждый путь выполняет независимый итеративный `Lookup.Run` со своим
+   подмножеством стартовых контактов.
+3. Итоговый `LookupResult` объединяет результаты всех путей:
+   - `merged.Success` вычисляется как логическое `OR` по всем путям;
+   - `merged.Closest` и `merged.Discovered` дедуплицируются по `NodeID` и
+     сортируются по XOR-расстоянию (до `k` ближайших);
+   - счётчики `RPCs`, `Timeouts`, `Responded` суммируются, `Iterations`
+     берётся как максимум.
+
+Покрыто `TestDisjointLookupPathsMitigatesEclipse`.
 
 ---
 
@@ -1482,17 +1567,19 @@ buckets 2.70–2.95.
   этапе 4**: прикладной payload отправителя шифруется ключом
   `SecureConn` между отправителем и получателем.
 
-Остаются вне протокола версии 1 в текущем состоянии (этапы 1–5):
+Остаются вне протокола версии 1 в текущем состоянии (этапы 1–7):
 
-- передача файлов с блочной проверкой SHA-256 (`APP_FILE_*`, этап 7);
-- защита от Sybil/Eclipse за пределами ограниченности k-bucket (этап 7);
 - анонимность относительно глобального наблюдателя;
+- устойчивость к распределённой Sybil-атаке со множеством независимых подсетей;
 - глобальная согласованность записей (quorum, vector clock, anti-entropy);
 - NAT traversal.
 
 Туннельная ретрансляция (`0x0C–0x11`), сквозная E2E-защита поверх
 `TunnelConn` и прикладные сообщения (`0x12–0x13`) реализованы на этапе 5
-без изменения формата кадра версии 1 (см. `docs/Tunnel protocol.md`).
+(см. `docs/Tunnel protocol.md`); передача файлов с блочной проверкой
+`SHA-256` (`0x14–0x17`, `TunnelKindFile = 0x04`) и контрмеры Sybil/Eclipse
+(`SetMaxPerSubnet`, `LookupDisjointPaths`) реализованы на этапе 7 без
+изменения формата кадра версии 1.
 
 **IPv6 поддерживается** (в скобках, `[::1]:9101`), но IPv4-mapped
 IPv6 (`::ffff:127.0.0.1`) нормализуется в IPv4. Это осознанно: один
@@ -1507,7 +1594,7 @@ IPv6 (`::ffff:127.0.0.1`) нормализуется в IPv4. Это осозн�
 
 ---
 
-## 18. Соответствие требованиям ТЗ этапов 1–5
+## 18. Соответствие требованиям ТЗ этапов 1–7
 
 | Требование ТЗ | Раздел документа |
 |---|---|
@@ -1567,6 +1654,8 @@ IPv6 (`::ffff:127.0.0.1`) нормализуется в IPv4. Это осозн�
 | IPv6 в скобках, IPv4-mapped нормализуется в IPv4 | §17 |
 | `multi-seed` при `KILL_REPLICA=1` — ограничение модели | §15.6, §17 |
 | Туннельная передача (`0x0C–0x13`), E2E, пул, восстановление | `docs/Tunnel protocol.md`, `docs/sprints/5.md` |
+| Передача файлов поверх E2E-туннеля (`0x14–0x17`, `TunnelKindFile`) | §5, §6.3.13, `docs/Tunnel protocol.md`, `docs/sprints/7.md` |
+| Квота подсети (`SetMaxPerSubnet`) и `LookupDisjointPaths` | §10.7, §14.5, `docs/sprints/7.md` |
 
 ---
 
@@ -1584,8 +1673,8 @@ IPv6 (`::ffff:127.0.0.1`) нормализуется в IPv4. Это осозн�
 | DHT lookup | `internal/dht/lookup.go`, `internal/dht/find_value.go` |
 | Формат записи | `internal/store/record.go` |
 | Локальное хранилище | `internal/store/store.go` |
-| Узел | `internal/node/node.go`, `internal/node/lookup.go`, `internal/node/store_handlers.go`, `internal/node/dht_ops.go`, `internal/node/republish.go`, `internal/node/alias.go`, `internal/node/tunnel.go`, `internal/node/tunnel_handlers.go`, `internal/node/app.go` |
+| Узел | `internal/node/node.go`, `internal/node/lookup.go`, `internal/node/store_handlers.go`, `internal/node/dht_ops.go`, `internal/node/republish.go`, `internal/node/alias.go`, `internal/node/tunnel.go`, `internal/node/tunnel_handlers.go`, `internal/node/app.go`, `internal/node/file.go` |
 | CLI | `cmd/node/main.go` |
 | Конфигурация | `internal/config/config.go` |
-| Сценарии | `scripts/demo.sh`, `scripts/lookup.sh`, `scripts/bench.sh`, `scripts/check_non_degenerate.sh`, `scripts/bootstrap_schemes.sh`, `scripts/compare_bootstrap_schemes.sh`, `scripts/store_experiment.sh`, `scripts/security_experiment.sh`, `scripts/tunnel_experiment.sh` |
-| Документы | `docs/Architecture.md`, `docs/Node record.md`, `docs/Threat model.md`, `docs/Serialization comparison.md`, `docs/sprints/1.md`, `docs/sprints/2.md`, `docs/sprints/3.md`, `docs/sprints/4.md` |
+| Сценарии | `scripts/demo.sh`, `scripts/lookup.sh`, `scripts/bench.sh`, `scripts/check_non_degenerate.sh`, `scripts/bootstrap_schemes.sh`, `scripts/compare_bootstrap_schemes.sh`, `scripts/store_experiment.sh`, `scripts/security_experiment.sh`, `scripts/tunnel_experiment.sh`, `scripts/stage6_run.sh`, `scripts/underlay_experiment.sh`, `scripts/netem_experiment.sh`, `scripts/stage7_regression.sh` |
+| Документы | `docs/Architecture.md`, `docs/Node record.md`, `docs/Threat model.md`, `docs/Tunnel protocol.md`, `docs/Serialization comparison.md`, `docs/Stage 7 experiment plan.md`, `docs/sprints/1.md`…`7.md` |

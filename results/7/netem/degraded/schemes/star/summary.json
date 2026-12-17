@@ -1,0 +1,21 @@
+{
+  "scheme": "star",
+  "n": 20,
+  "k": 4,
+  "alpha": 3,
+  "convergence_runs": 1,
+  "convergence_converged": 1,
+  "convergence_median_ms": 80869,
+  "avg_contacts": 8.3,
+  "avg_nonempty_buckets": 4.05,
+  "nondegeneracy_verdict": "PASS",
+  "lookup_runs": 30,
+  "lookup_success": 30,
+  "lookup_rpcs_mean": 6.7,
+  "lookup_iters_mean": 2.2666666666666666,
+  "lookup_duration_min_ms": 633,
+  "lookup_duration_max_ms": 5469,
+  "lookup_duration_median_ms": 1797.5,
+  "lookup_duration_mean_ms": 1903.4666666666667,
+  "lookup_duration_p95_ms": 2922.199999999999
+}

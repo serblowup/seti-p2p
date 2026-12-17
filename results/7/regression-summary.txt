@@ -1,0 +1,8 @@
+E7-1 Full Regression Summary
+Date: 2026-12-17T18:20:40Z
+Report: results/7/regression-report.json
+
+{"Time":"2026-12-17T21:19:52.34303488+03:00","Action":"pass","Package":"seti-p2p/internal/protocol","Elapsed":0.004}
+{"Time":"2026-12-17T21:19:52.344308528+03:00","Action":"pass","Package":"seti-p2p/internal/security","Elapsed":0.005}
+{"Time":"2026-12-17T21:19:56.72563611+03:00","Action":"pass","Package":"seti-p2p/tests/unit","Elapsed":4.186}
+{"Time":"2026-12-17T21:20:40.171672124+03:00","Action":"pass","Package":"seti-p2p/tests/integration","Elapsed":47.733}

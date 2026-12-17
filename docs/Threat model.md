@@ -70,6 +70,10 @@
 | Отказ ретранслятора / узла | Обнаружение через `HopError` (`failed_node_id`), перевод туннеля в `DEGRADED`, переключение на резервный туннель из пула (E5-8) либо автоматическое перестроение маршрута с исключением отказавшего узла (E5-6) без прямого fallback | `TestTunnelRecovery`, `TestTunnelPool`, `results/5/tunnel-recovery.csv`, `tunnel-pool.csv` |
 | Чтение прикладного текста на промежуточном ретрансляторе | Сквозной E2E-AKE + AES-256-GCM поверх `TunnelConn` (`DirectionI2R`/`DirectionR2I`) | `TestTunnelE2EHandshake`, `TestSendMessageE2E`, `results/5/tunnel-relay.pcap` (`PASS`) |
 | Подмена bootstrap-пира (MITM при входе) | Закрепление `bootstrap_peers[].node_id` (или `<hex>@host:port`), проверка в `AKE` и `PONG` | `TestBootstrapPinnedNodeID` |
+| Sybil-захват k-bucket из одной подсети | Квота `sybil_max_per_subnet` в `RoutingTable` (`SetMaxPerSubnet`, `/24` IPv4 / `/48` IPv6) | `TestSybilSubnetQuotaLimitsBucketCapture`, `results/7/sybil-eclipse/` (захват 100% → 25%) |
+| Eclipse-изоляция итеративного lookup | Независимые пути поиска `lookup_disjoint_paths >= 2` в `dht.Lookup` | `TestDisjointLookupPathsMitigatesEclipse`, `results/7/sybil-eclipse/` |
+| Повреждение файла / path traversal при передаче | `SanitizeFileName`, изоляция `FileReceiveDir`, поблочный и итоговый `SHA-256`, удаление `.part` | `TestSanitizeFileName`, `TestFileTransferNegativeAndDedup`, `TestSendFileE2EMultipleSizes` |
+| Отказ ретранслятора во время передачи файла | Частичная доставка не оставляет повреждённый файл: при ошибке/разрыве или истечении `file_timeout_ms` незавершённый `.part`-файл удаляется (`CleanupExpiredFileTransfers`), итоговый файл создаётся только после совпадения `SHA-256` | `TestFileTransferNegativeAndDedup`, `internal/node/file.go` |
 
 ---
 
@@ -79,8 +83,21 @@
   передаются в handshake, DHT-записях и `TUNNEL_BUILD`. Туннель обеспечивает
   многохоповую ретрансляцию и сквозную конфиденциальность содержимого, но
   не заявляет криптографическую анонимность против глобального наблюдателя.
-- **Устойчивость к неограниченной Sybil-атаке.** Ограниченность
-  k-bucket снижает эффект, но полноценная защита не реализуется.
+- **Устойчивость к распределённой Sybil-атаке.** Квота
+  `sybil_max_per_subnet` ограничивает захват k-bucket из одной `/24` IPv4
+  или `/48` IPv6 подсети, но **не защищает** от распределённого атакующего,
+  контролирующего множество независимых `/24` подсетей; для этого требуются
+  внешние механизмы (PoW / репутация), выходящие за рамки модели.
+- **Накладные расходы `lookup_disjoint_paths`.** Использование нескольких
+  независимых путей поиска снижает риск Eclipse-изоляции lookup, но
+  увеличивает число межузловых RPC пропорционально `lookup_disjoint_paths`.
+- **Передача файлов и Sybil / отказ ретранслятора.** Передача файлов
+  (`0x14–0x17`, `TunnelKindFile = 0x04`) защищена сквозным E2E-шифрованием,
+  санитизацией имён и контролем `SHA-256`, но сама по себе **не защищена от
+  Sybil-атак** (отбор ретрансляторов опирается на таблицу маршрутизации и
+  рейтинг). При отказе ретранслятора в середине передачи возможна частичная
+  доставка: недокачанный `.part`-файл удаляется по таймауту `file_timeout_ms`
+  без автоматической докачки с середины.
 - **Сокрытие размеров и таймингов.** Длины кадров и временные
   характеристики наблюдаемы. `AKE_INIT`/`AKE_RESP` передаются
   открытым JSON: они содержат только публичные поля.

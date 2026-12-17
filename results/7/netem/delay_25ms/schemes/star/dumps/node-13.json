@@ -1,0 +1,42 @@
+{
+  "node_id": "f8c00202c4456203957498d57c25979f5b221f1e29c3831aedf4c1387c4052c6",
+  "total_contacts": 5,
+  "non_empty_buckets": 2,
+  "buckets": [
+    {
+      "index": 1,
+      "contacts": [
+        {
+          "node_id": "b16b021b607de08fdf802e8501e2813592de4e535c903e99d4eed993703c813a",
+          "host": "127.0.0.1",
+          "port": 19111
+        },
+        {
+          "node_id": "b39a012fa1057fa2a7fccab98fb58fbb951ec77929bd9d446628371edc785e35",
+          "host": "127.0.0.1",
+          "port": 19112
+        },
+        {
+          "node_id": "a5ea01d9abd7d1cc8e3337f89a8f6a61288cc9e30d126851fb9ecddf8b9abec7",
+          "host": "127.0.0.1",
+          "port": 19104
+        },
+        {
+          "node_id": "922b2ac5af890cfb835336356796f58645164c6af0119586fb4046a0bdc13261",
+          "host": "127.0.0.1",
+          "port": 19101
+        }
+      ]
+    },
+    {
+      "index": 2,
+      "contacts": [
+        {
+          "node_id": "d39bf22f29b69262ff9225a5824e1092f0de3914ecc7a14d21ae405e3ab0d3ee",
+          "host": "127.0.0.1",
+          "port": 19118
+        }
+      ]
+    }
+  ]
+}

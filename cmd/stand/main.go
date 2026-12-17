@@ -110,7 +110,7 @@ var lookupLineRe = regexp.MustCompile(`lookup target=([0-9a-f]+) success=(true|f
 
 func main() {
 	var (
-		cmdName    = flag.String("cmd", "stand", "subcommand: stand, schemes, no-bootstrap, failures")
+		cmdName    = flag.String("cmd", "stand", "subcommand: stand, schemes, no-bootstrap, failures, files, relay-profile, sybil-eclipse")
 		nodeBin    = flag.String("node-bin", "", "path to node binary")
 		scheme     = flag.String("scheme", "star", "bootstrap scheme: star, ring, tree, multi-seed")
 		schemesCSV = flag.String("schemes", "star,ring,tree,multi-seed", "comma-separated bootstrap schemes for schemes cmd")
@@ -190,6 +190,30 @@ func main() {
 		}
 		if err := runFailures(*nodes, *kSize, *alpha, *basePort, *runs, targetOut); err != nil {
 			fatalf("failures failed: %v", err)
+		}
+	case "files":
+		targetOut := *outDir
+		if targetOut == filepath.Join("results", "6", runID) {
+			targetOut = filepath.Join("results", "7", "files")
+		}
+		if err := runFileTransferExperiment(*nodes, *kSize, *alpha, *runs, targetOut); err != nil {
+			fatalf("files failed: %v", err)
+		}
+	case "relay-profile":
+		targetOut := *outDir
+		if targetOut == filepath.Join("results", "6", runID) {
+			targetOut = filepath.Join("results", "7", "relay-profile")
+		}
+		if err := runRelayProfileExperiment(*nodes, *kSize, *alpha, *lookupRuns, targetOut); err != nil {
+			fatalf("relay-profile failed: %v", err)
+		}
+	case "sybil-eclipse":
+		targetOut := *outDir
+		if targetOut == filepath.Join("results", "6", runID) {
+			targetOut = filepath.Join("results", "7", "sybil-eclipse")
+		}
+		if err := runSybilEclipseExperiment(*nodes, *kSize, *alpha, *lookupRuns, targetOut); err != nil {
+			fatalf("sybil-eclipse failed: %v", err)
 		}
 	default:
 		fatalf("unknown cmd %q", *cmdName)

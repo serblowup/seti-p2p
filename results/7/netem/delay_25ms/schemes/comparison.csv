@@ -1,0 +1,2 @@
+scheme,n,k,alpha,conv_runs,conv_ok,conv_median_ms,avg_contacts,avg_nonempty_buckets,nondegeneracy,lookup_runs,lookup_ok,rpcs_mean,iters_mean,dur_min_ms,dur_max_ms,dur_median_ms,dur_mean_ms,dur_p95_ms
+star,20,4,3,1,1,27572.0,7.90,4.05,PASS,30,30,7.33,2.47,298,492,332.00,393.07,488.65

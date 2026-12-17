@@ -1,0 +1,9 @@
+stage=7 E7-8 Sybil/Eclipse defense comparison (N=20, K=4, alpha=3)
+
+Scenario A: Sybil bucket capture (20 trials, 20 Sybil nodes from 10.10.1.0/24)
+  defense=off (max_per_subnet=0): avg_attacker_capture=100.0%
+  defense=on  (max_per_subnet=1): avg_attacker_capture=25.0%
+
+Scenario B: Eclipse lookup resistance (30 trials per mode, top-k contacts eclipsed)
+  defense=off (disjoint_paths=1): success=18/30 (60.0%) dur_med=2.0ms dur_mean=1.3ms
+  defense=on  (disjoint_paths=2): success=19/30 (63.3%) dur_med=3.0ms dur_mean=3.5ms

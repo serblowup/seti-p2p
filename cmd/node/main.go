@@ -40,6 +40,8 @@ func main() {
 		tunnelStats   = flag.String("tunnel-stats", "", "path to write tunnel snapshots as JSON")
 		requireE2E    = flag.Bool("require-e2e", false, "fail if end-to-end session is not established")
 		tunnelExper   = flag.Bool("tunnel-experiment", false, "enable experiment-mode logging to results/5")
+		sendFilePath  = flag.String("send-file", "", "local file path to transfer over E2E tunnel")
+		sendFileTo    = flag.String("send-file-to", "", "hex NodeID of file transfer recipient")
 	)
 	flag.Parse()
 
@@ -244,6 +246,26 @@ func main() {
 				} else {
 					log.Printf("send-via-tunnel: sent %d bytes via %x", len(body), tid[:4])
 				}
+			}
+		}
+	}
+
+	if *sendFilePath != "" && *sendFileTo != "" {
+		target, err := hex.DecodeString(*sendFileTo)
+		if err != nil || len(target) != 32 {
+			log.Printf("send-file: invalid hex NodeID")
+		} else if res, err := nd.Lookup(ctx, target); err != nil {
+			log.Printf("send-file: lookup: %v", err)
+		} else if len(res.Closest) == 0 {
+			log.Printf("send-file: no candidates")
+		} else {
+			dest := res.Closest[0]
+			fres, err := nd.SendFile(ctx, dest, *sendFilePath, *requireE2E)
+			if err != nil {
+				log.Printf("send-file: %v", err)
+			} else {
+				log.Printf("send-file: transfer_id=%x file=%q size=%d chunks=%d goodput_kbps=%.1f sha256_ok=%v status=%s",
+					fres.TransferID[:4], fres.FileName, fres.FileSize, fres.Chunks, fres.GoodputKBps, fres.SHA256OK, fres.Status)
 			}
 		}
 	}

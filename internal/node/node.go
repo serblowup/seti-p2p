@@ -65,7 +65,8 @@ type Node struct {
 	tunnelIncoming   map[[16]byte]*tunnel.TunnelConn
 	tunnelIncomingHS map[[16]byte]*tunnel.TunnelConn
 
-	appState *AppState
+	appState  *AppState
+	fileState *FileState
 }
 
 func New(cfg config.Config) (*Node, error) {
@@ -86,11 +87,14 @@ func New(cfg config.Config) (*Node, error) {
 	secClient := security.NewClient(id.Priv)
 	replay := security.NewSessionReplayCache(cfg.SecuritySessionReplay)
 
+	table := routing.NewRoutingTable(nid, cfg.KBucketSize)
+	table.SetMaxPerSubnet(cfg.SybilMaxPerSubnet)
+
 	n := &Node{
 		cfg:         cfg,
 		id:          id,
 		nodeID:      nid,
-		table:       routing.NewRoutingTable(nid, cfg.KBucketSize),
+		table:       table,
 		store:       store.New(storePath),
 		ownRecords:  make(map[string]*store.NodeRecord),
 		conns:       make(map[net.Conn]struct{}),
@@ -111,6 +115,7 @@ func New(cfg config.Config) (*Node, error) {
 	}
 	n.initTunnel()
 	n.initApp()
+	n.initFile()
 	return n, nil
 }
 
@@ -141,7 +146,11 @@ func (n *Node) SelfContact() (routing.Contact, error) {
 	if err != nil {
 		return routing.Contact{}, err
 	}
-	host := n.cfg.ListenHost
+	// Prefer explicit AdvertiseHost (e.g. Docker service DNS name) over ListenHost.
+	host := n.cfg.AdvertiseHost
+	if host == "" {
+		host = n.cfg.ListenHost
+	}
 	switch host {
 	case "", "0.0.0.0":
 		host = "127.0.0.1"

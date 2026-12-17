@@ -1,0 +1,5 @@
+stage=7 E7-7 relay profiling comparison (N=21, K=4, degraded_relays=6, trials=30)
+
+mode    trials  build_ok  deliver_ok  degraded_pick_pct  dur_med_ms  dur_mean_ms  dur_p95_ms
+random      30   2/30      2/30                   50.0%         2.0          3.1         9.8
+rating      30  30/30     30/30                    0.0%        13.0         12.7        14.0

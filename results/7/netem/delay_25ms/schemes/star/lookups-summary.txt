@@ -1,0 +1,4 @@
+scheme=star runs=30 success=30/30
+rpcs: min=6 max=9 median=6.00 mean=7.33 p95=9.00
+iters: min=2 max=3 median=2.00 mean=2.47 p95=3.00
+duration_ms: min=298 max=492 median=332.00 mean=393.07 p95=488.65

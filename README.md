@@ -8,15 +8,15 @@
 
 **Курсовая работа:** «Защищённая оверлейная сеть передачи данных на
 основе пиринговых протоколов».
-**Текущий статус:** этапы 1–6 завершены (транспорт, кадрирование,
+**Текущий статус:** этапы 1–7 завершены (транспорт, кадрирование,
 идентичность, Kademlia DHT, bootstrap, `PING`, `FIND_NODE`, `STORE`,
 `FIND_VALUE`, подписанные `NodeRecord`, репликация `R = 3`, TTL,
 переопубликование, псевдонимы, собственный AKE, `SecureConn`,
 replay-защита, туннельная ретрансляция через 3 ретранслятора,
-сквозная E2E-защита, прикладные сообщения, выбор кандидатов с
-журналированием, пул туннелей, автоматическое восстановление и
-масштабированный стенд `N = 20–21, K = 4` с 4 bootstrap-схемами и
-автоматическими инъекциями отказов).
+сквозная E2E-защита, прикладные сообщения и передача файлов с SHA-256,
+пул туннелей, автоматическое восстановление, масштабированный стенд
+`N = 20–21, K = 4`, ограниченный underlay, `tc/netem`, профилирование
+ретрансляторов и контрмеры Sybil/Eclipse).
 **Уровень:** продвинутый (`N = 20`, `K = 4`, `R = 3`, четыре
 bootstrap-схемы, собственный AKE на Ed25519/X25519/HKDF-SHA-256/AES-256-GCM,
 туннель из 3 ретрансляторов + пул из 3 туннелей).
@@ -139,8 +139,7 @@ bootstrap-схемы, собственный AKE на Ed25519/X25519/HKDF-SHA-25
 ### Этап 6
 
 - `Dockerfile` и `docker-compose.yml` для запуска 20 независимых узлов
-  `node-01..node-20` в сети `seti_net` (альтернативный стенд; основной
-  прогон — `cmd/stand` + `scripts/stage6_run.sh`).
+  `node-01..node-20` в сети `seti_net`.
 - Оркестратор `cmd/stand/` и единый скрипт `scripts/stage6_run.sh`
   (`stand`, `schemes`, `no-bootstrap`, `failures`).
 - Проверка операционной сходимости по ТЗ §15.1 (2 раунда ≥ 95%,
@@ -154,11 +153,29 @@ bootstrap-схемы, собственный AKE на Ed25519/X25519/HKDF-SHA-25
   трёх отказов (хранитель, кандидат lookup, активный ретранслятор) с
   журналом сырых событий `events.jsonl` и `results/6/manifest.json`.
 
-### Что НЕ реализовано (границы этапов 1–6)
+### Этап 7
 
-- Передача файлов, ограниченный underlay и `tc/netem` (этап 7).
+- Передача файлов поверх E2E-туннеля (`internal/node/file.go`, кадры
+  `0x14–0x17`, `TunnelKindFile = 0x04`, `cmd/stand/stage7_files.go`):
+  блоки по 32 КиБ, дедупликация, поблочный и итоговый `SHA-256`,
+  санитизация имён, выделенный каталог, очистка неполных `.part` по таймауту.
+- Ограниченный underlay: `docker-compose.underlay.yml` (3 изолированные
+  внутренние Docker-сети `net_a`, `net_b`, `net_c` + 2 узла-шлюза
+  `gateway-ab`, `gateway-bc`) и `scripts/underlay_experiment.sh`.
+- Управляемая деградация сети: `scripts/netem_experiment.sh` (4 профиля
+  `tc/netem` с безопасным `trap cleanup_netem EXIT`).
+- Профилирование ретрансляторов: обновление `ProfileStore` по итогам
+  `sendTunnelBuild` и сравнение `random` vs `rating`
+  (`cmd/stand/stage7_profile.go`).
+- Защита от Sybil/Eclipse: subnet-квота `sybil_max_per_subnet` в
+  `RoutingTable`, независимые пути `lookup_disjoint_paths` в `dht.Lookup`
+  и стендовый сценарий `cmd/stand/stage7_sybil.go`.
+- Сводная регрессия `scripts/stage7_regression.sh` →
+  `results/7/regression-report.json`, `results/7/regression-summary.txt`.
+
+### Что НЕ реализовано (границы этапов 1–7)
+
 - Сводный статистический эксперимент и графики (этап 8).
-- Защита от Sybil/Eclipse за пределами ограниченности k-bucket.
 - Глобальная согласованность записей (quorum, vector clock, anti-entropy).
 - NAT traversal.
 
@@ -176,15 +193,17 @@ bootstrap-схемы, собственный AKE на Ed25519/X25519/HKDF-SHA-25
   `date +%s%N`.
 - (Опционально) **column** (util-linux) — для выравнивания
   `bootstrap-comparison.txt`; при отсутствии используется `cat`.
-- (Опционально) **tcpdump** — для pcap-сценариев `security_experiment.sh`
-  и `tunnel_experiment.sh pcap`. Требует `cap_net_raw,cap_net_admin`
-  (`sudo setcap cap_net_raw,cap_net_admin+eip $(which tcpdump)`);
-  без capability запускайте скрипт через `sudo`.
+- (Опционально) **tcpdump** — для pcap-сценария `security_experiment.sh`.
+  Требует `cap_net_raw,cap_net_admin` (`sudo setcap
+  cap_net_raw,cap_net_admin+eip $(which tcpdump)`); без capability
+  запускайте скрипт через `sudo`.
 - (Опционально) **tshark** — для извлечения TCP-payload в
   `security_experiment.sh`; при отсутствии используется `tcpdump -A`.
-- (Опционально) **Docker** и **docker-compose** — альтернативный стенд
-  этапа 6 (`docker compose up -d --build`); основной прогон —
-  `cmd/stand` + `scripts/stage6_run.sh`.
+- (Опционально) **Docker** и **docker compose v2** — для контейнерного
+  развёртывания `docker-compose.yml` (этап 6) и сценария ограниченного
+  underlay `scripts/underlay_experiment.sh` (этап 7).
+- (Опционально) **tc** (`iproute2`) и **sudo** — для сценария управляемой
+  деградации сети `scripts/netem_experiment.sh` (этап 7, Linux).
 
 ---
 
@@ -441,6 +460,21 @@ docker compose up -d --build
 Артефакты сохраняются в `results/6/` (`manifest.json`, `run-*/`,
 `schemes/`, `no-bootstrap/`, `failures/`).
 
+### 5.10. Этап 7 (файлы, underlay, `tc/netem`, профиль, Sybil/Eclipse, регрессия)
+
+```bash
+NODES=20 K=4 ALPHA=3 RUNS=5 ./scripts/stage6_run.sh files
+NODES=20 K=4 ALPHA=3 LOOKUP_RUNS=30 ./scripts/stage6_run.sh relay-profile
+NODES=20 K=4 ALPHA=3 LOOKUP_RUNS=30 ./scripts/stage6_run.sh sybil-eclipse
+./scripts/underlay_experiment.sh
+sudo ./scripts/netem_experiment.sh
+./scripts/stage7_regression.sh
+```
+
+Артефакты сохраняются в `results/7/` (`files/`, `underlay/`, `netem/`,
+`relay-profile/`, `sybil-eclipse/`, `regression-report.json`,
+`regression-summary.txt`).
+
 ---
 
 ## 6. Конфигурация
@@ -497,6 +531,13 @@ docker compose up -d --build
 | `tunnel_degrade_threshold` | Порог отказов для деградации туннеля (по умолчанию `2`) |
 | `results_dir` | Каталог сохранения артефактов экспериментов (`"results"`) |
 | `tunnel_experiment` | Включает запись `selector-log.jsonl` (`false`) |
+| `file_transfer_enabled` | Включает приём и отправку файлов поверх E2E-туннеля (`true`) |
+| `file_chunk_bytes` | Размер блока файла в байтах (по умолчанию `32768`, диапазон `[1024, 49152]`) |
+| `file_max_bytes` | Максимальный размер принимаемого файла в байтах (по умолчанию `10485760` = 10 МБ) |
+| `file_dir` | Каталог приёма файлов (по умолчанию `state_dir/received-files`) |
+| `file_timeout_ms` | Таймаут сборки файла до удаления неполного `.part` (по умолчанию `30000`) |
+| `sybil_max_per_subnet` | Максимум контактов из одной подсети (`/24` IPv4, `/48` IPv6) в одном k-bucket (`0` = выкл.) |
+| `lookup_disjoint_paths` | Число независимых путей итеративного lookup (`1..8`, по умолчанию `1`) |
 
 Готовые конфиги для экспериментов генерируются автоматически
 скриптами `scripts/demo.sh`, `scripts/lookup.sh`,
@@ -519,6 +560,13 @@ export SETI_WRITE_TIMEOUT_MS=5000
 export SETI_SECURITY_ENABLED=true
 export SETI_SECURITY_AEAD=aes-gcm
 export SETI_SECURITY_SESSION_REPLAY_LRU=1024
+export SETI_FILE_TRANSFER_ENABLED=true
+export SETI_FILE_CHUNK_BYTES=32768
+export SETI_FILE_MAX_BYTES=10485760
+export SETI_FILE_DIR=./state/node-01/received-files
+export SETI_FILE_TIMEOUT_MS=30000
+export SETI_SYBIL_MAX_PER_SUBNET=1
+export SETI_LOOKUP_DISJOINT_PATHS=2
 ```
 
 Все значения `SETI_*` валидируются: нераспарсенное значение
@@ -557,6 +605,8 @@ export SETI_SECURITY_SESSION_REPLAY_LRU=1024
 | `-send-message-to` | Hex `NodeID` получателя для отправки сообщения через туннель |
 | `-message-text` | Текст прикладного сообщения |
 | `-require-e2e` | Требовать сквозную E2E-сессию поверх туннеля |
+| `-send-file` | Путь к локальному файлу для отправки поверх E2E-туннеля (этап 7) |
+| `-send-file-to` | Hex `NodeID` получателя файла (этап 7) |
 
 Пример:
 
@@ -598,7 +648,10 @@ seti-p2p/
 │   └── stand/
 │       ├── main.go
 │       ├── schemes.go
-│       └── nobootstrap_failures.go
+│       ├── nobootstrap_failures.go
+│       ├── stage7_files.go
+│       ├── stage7_profile.go
+│       └── stage7_sybil.go
 ├── docs/
 │   ├── Architecture.md
 │   ├── Protocol.md
@@ -606,13 +659,15 @@ seti-p2p/
 │   ├── Node record.md
 │   ├── Threat model.md
 │   ├── Serialization comparison.md
+│   ├── Stage 7 experiment plan.md
 │   └── sprints/
 │       ├── 1.md
 │       ├── 2.md
 │       ├── 3.md
 │       ├── 4.md
 │       ├── 5.md
-│       └── 6.md
+│       ├── 6.md
+│       └── 7.md
 ├── internal/
 │   ├── config/
 │   ├── identity/
@@ -624,6 +679,7 @@ seti-p2p/
 │   ├── dht/
 │   ├── store/
 │   ├── node/
+│   │   └── (вкл. file.go, app.go, tunnel*.go, lookup.go, ...)
 │   └── tunnel/
 ├── scripts/
 │   ├── demo.sh
@@ -635,7 +691,10 @@ seti-p2p/
 │   ├── store_experiment.sh
 │   ├── security_experiment.sh
 │   ├── tunnel_experiment.sh
-│   └── stage6_run.sh
+│   ├── stage6_run.sh
+│   ├── underlay_experiment.sh
+│   ├── netem_experiment.sh
+│   └── stage7_regression.sh
 ├── results/
 │   ├── 1/
 │   │   ├── serialization-bench.txt
@@ -681,44 +740,68 @@ seti-p2p/
 │   │   ├── tunnel-relay.pcap
 │   │   ├── tunnel-pcap.txt
 │   │   └── tunnel-pcap-init.log
-│   └── 6/
-│       ├── manifest.json
-│       ├── run-20261217-154554-star-n20/
-│       ├── schemes/
-│       ├── no-bootstrap/
-│       └── failures/
+│   ├── 6/
+│   │   ├── manifest.json
+│   │   ├── run-20261217-141604-star-n20/
+│   │   ├── schemes/
+│   │   ├── no-bootstrap/
+│   │   └── failures/
+│   └── 7/
+│       ├── files/
+│       ├── underlay/
+│       ├── netem/
+│       ├── relay-profile/
+│       ├── sybil-eclipse/
+│       ├── regression-report.json
+│       └── regression-summary.txt
 ├── tests/
 │   ├── unit/
 │   │   ├── ake_test.go
 │   │   ├── bucket_test.go
 │   │   ├── config_test.go
+│   │   ├── config_stage7_test.go
+│   │   ├── file_transfer_test.go
 │   │   ├── find_value_validation_test.go
 │   │   ├── frame_test.go
 │   │   ├── identity_test.go
+│   │   ├── negative_post_ake_test.go
 │   │   ├── negative_test.go
 │   │   ├── netutil_test.go
 │   │   ├── pong_validation_test.go
 │   │   ├── protocol_test.go
 │   │   ├── routing_test.go
+│   │   ├── rpc_timeout_test.go
 │   │   ├── secure_conn_test.go
 │   │   ├── security_helpers_test.go
 │   │   ├── store_record_test.go
-│   │   └── store_test.go
+│   │   ├── store_stage3_fixes_test.go
+│   │   ├── store_test.go
+│   │   ├── sybil_eclipse_test.go
+│   │   └── tunnel_*_test.go
 │   └── integration/
 │       ├── address_update_test.go
 │       ├── alias_test.go
+│       ├── app_message_test.go
+│       ├── bootstrap_pinning_test.go
 │       ├── dht_ops_test.go
 │       ├── e2e_test.go
+│       ├── file_transfer_test.go
 │       ├── helpers_test.go
 │       ├── lookup_stop_test.go
 │       ├── negative_sender_test.go
 │       ├── observe_async_test.go
 │       ├── observe_test.go
+│       ├── relay_profile_test.go
 │       ├── republish_test.go
 │       ├── security_negative_test.go
 │       ├── security_test.go
 │       ├── stage6_no_bootstrap_test.go
-│       └── store_test.go
+│       ├── store_test.go
+│       ├── sybil_eclipse_test.go
+│       └── tunnel_*_test.go
+├── Dockerfile
+├── docker-compose.yml
+├── docker-compose.underlay.yml
 ├── .gitignore
 ├── go.mod
 ├── go.sum
@@ -789,7 +872,12 @@ go test ./internal/security/... -v
   `TestServerSurvivesSingleConnOverload`),
   `TestNodeIDTestVector` (`identity_test.go`),
   `store_stage3_fixes_test.go` (`TestStoreEqualSeqDifferentContentRejected`,
-  `TestAliasConflictTwoOwners`, `TestValidateRejectsOversizedRecord`).
+  `TestAliasConflictTwoOwners`, `TestValidateRejectsOversizedRecord`);
+- **расширения (этап 7):** `config_stage7_test.go`
+  (`TestConfigStage7Defaults`, `TestConfigStage7ValidateRejectsInvalid`,
+  `TestConfigStage7EnvOverrides`), `file_transfer_test.go`
+  (`TestSanitizeFileName`, `TestFileTransferNegativeAndDedup`),
+  `sybil_eclipse_test.go` (`TestSybilSubnetQuotaLimitsBucketCapture`).
 
 ### Integration-тесты
 
@@ -831,7 +919,11 @@ go test ./tests/integration/... -v
   `TestTunnelE2EHandshake`, `TestSendMessageE2E`,
   `TestTunnelRecovery`, `TestSelectorLogWritten`, `TestTunnelPool`;
 - **масштабирование (этап 6):** `TestNoBootstrapFindNodeAndFindValue`
-  (`stage6_no_bootstrap_test.go`).
+  (`stage6_no_bootstrap_test.go`);
+- **расширения (этап 7):** `file_transfer_test.go`
+  (`TestSendFileE2EMultipleSizes`), `relay_profile_test.go`
+  (`TestRelayRatingAvoidsFailedRelays`), `sybil_eclipse_test.go`
+  (`TestDisjointLookupPathsMitigatesEclipse`).
 
 ### Бенчмарки
 
@@ -873,8 +965,11 @@ go test ./... -count=1
   ретрансляторов, пул и восстановление).
 - **`docs/sprints/1.md`**, **`docs/sprints/2.md`**,
   **`docs/sprints/3.md`**, **`docs/sprints/4.md`**,
-  **`docs/sprints/5.md`**, **`docs/sprints/6.md`** — отчёты по этапам
-  с таблицами «требование → где реализовано».
+  **`docs/sprints/5.md`**, **`docs/sprints/6.md`**,
+  **`docs/sprints/7.md`** — отчёты по этапам с таблицами
+  «требование → где реализовано».
+- **`docs/Stage 7 experiment plan.md`** — план расширений, гипотезы и
+  критерии успешности этапа 7.
 
 ---
 
@@ -1024,10 +1119,10 @@ NODES=5 K=3 SCHEME=star RUNS=3 KILL_REPLICA=0 ./scripts/store_experiment.sh
 
 | Сценарий | Результат | Артефакты |
 |---|---|---|
-| Восстановление после отказа ретранслятора (E5-6) | `30/30 delivered`, `30/30 recovered`, `rtt_ms`: 11–14 мс (медиана 12 мс) | `results/5/tunnel-recovery.csv`, `tunnel-recovery.txt` |
-| Пул туннелей и переключение без прямого fallback (E5-8) | `30/30 delivered`, `30/30 switched`, `standby_count=3`, `rtt_ms`: 4–16 мс (медиана 6 мс) | `results/5/tunnel-pool.csv`, `tunnel-pool.txt` |
-| Выбор кандидатов `random` vs `rating` (E5-7) | `random: 5`, `rating: 5` (`mode=random`/`mode=rating`, `n=20`, `k=4`, `alpha=3`) | `results/5/rating-random.jsonl`, `rating-rating.jsonl`, `selector-log.jsonl`, `rating-comparison.txt` |
-| Захват pcap на 21-узловом стенде (E5-4) | `PASS: no plaintext application payload in pcap` (16 275 байт, 70 пакетов) | `results/5/tunnel-relay.pcap`, `tunnel-pcap.txt`, `tunnel-pcap-init.log` |
+| Восстановление после отказа ретранслятора (E5-6) | `30/30 delivered`, `30/30 recovered`, `rtt_ms`: 8–10 мс | `results/5/tunnel-recovery.csv`, `tunnel-recovery.txt` |
+| Пул туннелей и переключение без прямого fallback (E5-8) | `30/30 delivered`, `30/30 switched`, `rtt_ms`: 3–10 мс | `results/5/tunnel-pool.csv`, `tunnel-pool.txt` |
+| Выбор кандидатов `random` vs `rating` (E5-7) | `random: 5`, `rating: 5` (10 записей в `selector-log.jsonl`) | `results/5/rating-random.jsonl`, `rating-rating.jsonl`, `selector-log.jsonl`, `rating-comparison.txt` |
+| Захват pcap на 21-узловом стенде (E5-4) | `PASS: no plaintext application payload in pcap` (136 пакетов, 23 147 байт) | `results/5/tunnel-relay.pcap`, `tunnel-pcap.txt`, `tunnel-pcap-init.log` |
 
 Все тесты (`go test ./... -count=1`) зелёные: `internal/protocol`,
 `internal/security`, `tests/unit`, `tests/integration`.
@@ -1036,15 +1131,49 @@ NODES=5 K=3 SCHEME=star RUNS=3 KILL_REPLICA=0 ./scripts/store_experiment.sh
 
 ## 16. Результаты этапа 6 (`N = 20–21, K = 4, ALPHA = 3, R = 3`)
 
-- **Стенд и сходимость (E6-1):** `5/5` (`converged=true`, дрейф `1.33%–7.25%`, `11.7–15.5 с`, `last_run contacts=201->214 drift=6.47% duration=12065ms`) — `results/6/run-20261217-154554-star-n20/`.
-- **4 bootstrap-схемы (E6-2, E6-3, E6-4, E6-7):** `star`, `ring`, `tree`, `multi-seed` — `config-diff-check.json` (`identical=true`), `nondegeneracy=PASS` на всех 4 схемах, `30/30` (120/120) контрольных lookup через промежуточный узел (`rpcs_avg` `6.37–6.87`, `iters_avg` `2.17–2.30`, медиана `3.00 мс`, p95 `4.00–5.00 мс`) — `results/6/schemes/comparison.csv`.
+- **Стенд и сходимость (E6-1):** `5/5` (`converged=true`, дрейф `1.33%–7.25%`, `11.7–15.5 с`) — `results/6/run-20261217-141604-star-n20/`.
+- **4 bootstrap-схемы (E6-2, E6-3, E6-4, E6-7):** `star`, `ring`, `tree`, `multi-seed` — `config-diff-check.json` (`identical=true`), `nondegeneracy=PASS` на всех 4 схемах, `30/30` (120/120) контрольных lookup через промежуточный узел (`rpcs_avg` `6.07–6.70`, `iters_avg` `2.07–2.23`, медиана `2.0–2.5 мс`, p95 `3.0–4.0 мс`) — `results/6/schemes/comparison.csv`.
 - **Работа без bootstrap (E6-5):** после остановки seed `FIND_NODE 10/10`, `FIND_VALUE 10/10` — `results/6/no-bootstrap/`.
-- **Инъекции 3 отказов (E6-6):** `keeper_failure 5/5` (медиана `3.0 мс`), `lookup_candidate_failure 5/5` (`3.0 мс`), `relay_failure 5/5` (`26.0 мс`, `recovered=true`, `direct_fallback=false`) — `results/6/failures/`.
+- **Инъекции 3 отказов (E6-6):** `keeper_failure 5/5` (медиана `2.0 мс`), `lookup_candidate_failure 5/5` (`3.0 мс`), `relay_failure 5/5` (`20.0 мс`, `direct_fallback=false`) — `results/6/failures/`.
 - **Итоговый манифест (E6-8):** `results/6/manifest.json`.
 
 ---
 
-## 17. Ограничения
+## 17. Результаты этапа 7
+
+- **Регрессия (E7-1):** `./scripts/stage7_regression.sh` — все 4 пакета `PASS`:
+  `internal/protocol` (`0.004s`), `internal/security` (`0.005s`),
+  `tests/unit` (`4.186s`), `tests/integration` (`47.733s`) →
+  `results/7/regression-report.json`, `results/7/regression-summary.txt`.
+- **Передача файлов (E7-4):** 20/20 `sha256_ok=true` поверх 3 ретрансляторов + E2E
+  (`results/7/files/file-transfer.csv`, `file-transfer-summary.txt`):
+  - `1 KiB`: `5/5`, медиана `13.0 мс`, goodput `76.9 KiB/s`, overhead `0.804`;
+  - `64 KiB`: `5/5`, медиана `23.0 мс`, goodput `2 782.6 KiB/s`, overhead `0.344`;
+  - `256 KiB`: `5/5`, медиана `76.0 мс`, goodput `3 368.4 KiB/s`, overhead `0.341`;
+  - `1 MiB`: `5/5`, медиана `280.0 мс`, goodput `3 657.1 KiB/s`, overhead `0.340`.
+- **Ограниченный underlay (E7-5):** 3 изолированные внутренние Docker-сети
+  (`net_a`, `net_b`, `net_c`) и шлюзы `gateway-ab`, `gateway-bc`; матрица
+  `results/7/underlay/reachability-matrix.csv` подтверждает 3 `REACHABLE` и
+  3 `UNREACHABLE` пары.
+- **Деградация `tc/netem` (E7-6):** 4 профиля с безопасной очисткой `trap`
+  (`tc qdisc show dev lo` → `noqueue`, `results/7/netem/netem-summary.txt`):
+  - `baseline`: lookup `30/30` (med `3.00 мс`, p95 `4.00 мс`), file 64 KiB `5/5` (`2 782.6 KiB/s`);
+  - `delay_25ms` (`delay 25ms 5ms`): lookup `30/30` (`332.00 / 488.65 мс`), file `5/5` (`17.1 KiB/s`);
+  - `loss_2pct` (`delay 10ms loss 2%`): lookup `30/30` (`424.00 / 1 422.35 мс`), file `5/5` (`19.1 KiB/s`);
+  - `degraded` (`delay 50ms 10ms loss 5%`): lookup `30/30` (`1 797.50 / 2 922.20 мс`), file `3/5` (`5.9 KiB/s`).
+- **Профилирование ретрансляторов (E7-7):** при 6 отказавших ретрансляторах
+  (`N = 21, K = 4`, 30 попыток на режим, `results/7/relay-profile/comparison.txt`)
+  `random` дал `2/30` (`6.7%`, доля выбора отказавших `50.0%`, `2.0 / 3.1 / 9.8 мс` — быстрый отказ),
+  `rating` дал **`30/30` (`100%`)**, доля выбора отказавших **`0.0%`** (`13.0 / 12.7 / 14.0 мс`).
+- **Sybil/Eclipse (E7-8):** `results/7/sybil-eclipse/summary.txt` —
+  subnet-квота снизила захват k-bucket со `100.0%` до **`25.0%`**;
+  независимые пути `lookup_disjoint_paths=2` повысили успешность Eclipse lookup
+  с `18/30` (`60.0%`) до `19/30` (`63.3%`), а при точечном затмении top-`k` цели
+  (`TestDisjointLookupPathsMitigatesEclipse`) находят цель при полной блокировке `disjoint=1`.
+
+---
+
+## 18. Ограничения
 
 - **Loopback-развёртывание.** Нулевые задержки, отсутствие реальных
   сетевых эффектов. Метрики времени (1 мс) не переносятся на реальные
@@ -1057,8 +1186,10 @@ NODES=5 K=3 SCHEME=star RUNS=3 KILL_REPLICA=0 ./scripts/store_experiment.sh
   будущих сессиях; прошлые сессии защищены эфемерными X25519.
 - **Нет глобальной согласованности.** Локальный last-writer-wins по
   `sequence_number` на каждом хранителе; anti-entropy отсутствует.
-- **Нет защиты от Sybil/Eclipse.** k-bucket ограничены, но массовое
-  заполнение не блокируется.
+- **Ограниченная защита от Sybil/Eclipse.** Квота `sybil_max_per_subnet`
+  ограничивает захват k-bucket из одной подсети (`/24` IPv4 / `/48` IPv6), а
+  `lookup_disjoint_paths >= 2` смягчает Eclipse-изоляцию lookup, но
+  распределённый атакующий со множеством независимых подсетей остаётся вне модели.
 - **Нет защиты от захвата псевдонимов.** Любой узел может опубликовать
   запись по любому ключу `SHA-256("alias:" || x)`.
 - **Нет NAT traversal.** Работает только в loopback/LAN.
@@ -1079,13 +1210,12 @@ NODES=5 K=3 SCHEME=star RUNS=3 KILL_REPLICA=0 ./scripts/store_experiment.sh
 
 ---
 
-## 18. Дальнейшие этапы
+## 19. Дальнейшие этапы
 
-- **Этап 7.** Расширение: передача файлов с SHA-256, ограниченный
-  underlay, управляемая деградация `tc/netem`, сравнение профиля
-  ретрансляторов, исследовательская защита от Sybil/Eclipse.
-- **Этапы 8–10.** Сводный эксперимент с `manifest.json` и графиками,
-  финальная документация/CI и защита.
+- **Этап 8.** Сводный эксперимент с `manifest.json`, статистикой и
+  построением графиков из сырых CSV/JSON.
+- **Этапы 9–10.** Финальная документация/CI, репетиция чистого запуска
+  и защита.
 
 Архитектура готова к этим расширениям без переписывания базовых
 модулей.

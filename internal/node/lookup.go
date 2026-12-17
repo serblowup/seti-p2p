@@ -12,7 +12,12 @@ func (n *Node) Lookup(ctx context.Context, target []byte) (dht.LookupResult, err
 		return dht.LookupResult{}, err
 	}
 
-	initial := n.table.Nearest(target, n.cfg.KBucketSize)
+	// When disjoint lookup paths are enabled (E7-8), seed enough candidates for all paths.
+	paths := n.cfg.LookupDisjointPaths
+	if paths < 1 {
+		paths = 1
+	}
+	initial := n.table.Nearest(target, n.cfg.KBucketSize*paths)
 
 	l := &dht.Lookup{
 		Cfg:               n.cfg,

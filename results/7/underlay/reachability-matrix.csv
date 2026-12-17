@@ -1,0 +1,7 @@
+from_service,to_host,to_port,expected,actual
+node-a1,gateway-ab,9201,REACHABLE,REACHABLE
+gateway-ab,node-b1,9221,REACHABLE,REACHABLE
+gateway-bc,node-c1,9231,REACHABLE,REACHABLE
+node-a1,node-b1,9221,UNREACHABLE,UNREACHABLE
+node-a1,node-c1,9231,UNREACHABLE,UNREACHABLE
+node-c1,node-a1,9211,UNREACHABLE,UNREACHABLE

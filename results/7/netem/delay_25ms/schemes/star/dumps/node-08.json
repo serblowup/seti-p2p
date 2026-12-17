@@ -1,0 +1,82 @@
+{
+  "node_id": "251135f14d03e0ea5a1bb85a101d4365bebbf655a91757cd00ba20c21e097e53",
+  "total_contacts": 10,
+  "non_empty_buckets": 5,
+  "buckets": [
+    {
+      "index": 0,
+      "contacts": [
+        {
+          "node_id": "a5ea01d9abd7d1cc8e3337f89a8f6a61288cc9e30d126851fb9ecddf8b9abec7",
+          "host": "127.0.0.1",
+          "port": 19104
+        },
+        {
+          "node_id": "86004569a255ed493ea5dce4e1fd66c73d454ed64bbe3a42e6ab5155f1ece126",
+          "host": "127.0.0.1",
+          "port": 19102
+        },
+        {
+          "node_id": "800ee4820d6666a3d9279b7dd4e621c20f0f40b86d0e03d921fe14c3875586a7",
+          "host": "127.0.0.1",
+          "port": 19105
+        },
+        {
+          "node_id": "922b2ac5af890cfb835336356796f58645164c6af0119586fb4046a0bdc13261",
+          "host": "127.0.0.1",
+          "port": 19101
+        }
+      ]
+    },
+    {
+      "index": 1,
+      "contacts": [
+        {
+          "node_id": "45c9b1612b1ecc17081aa349783f7e6f7b87bee4eea93be06259b9dcb9bc571d",
+          "host": "127.0.0.1",
+          "port": 19107
+        },
+        {
+          "node_id": "48b6dbb1b6f305f8f771eb31ab252c809a887a3a27d391bf0eed335e256d6e83",
+          "host": "127.0.0.1",
+          "port": 19109
+        },
+        {
+          "node_id": "414def6aadf7802f25eba650ba921d6dbd9b5800234f605ba0dbff80650d751b",
+          "host": "127.0.0.1",
+          "port": 19110
+        }
+      ]
+    },
+    {
+      "index": 2,
+      "contacts": [
+        {
+          "node_id": "10ef0f5e8ce2cf191e44fc519ac571585c3d376e902963e21288d48dbd73c374",
+          "host": "127.0.0.1",
+          "port": 19106
+        }
+      ]
+    },
+    {
+      "index": 3,
+      "contacts": [
+        {
+          "node_id": "3050eb5f5ba8083b04d83467d1fd285aa2c26656c97489b3575567cc2f5153c9",
+          "host": "127.0.0.1",
+          "port": 19117
+        }
+      ]
+    },
+    {
+      "index": 4,
+      "contacts": [
+        {
+          "node_id": "2b7a6b4118cdc3c0d1066759b1d0a3c43253bd624dde22a7df10b7dd01643fb3",
+          "host": "127.0.0.1",
+          "port": 19119
+        }
+      ]
+    }
+  ]
+}

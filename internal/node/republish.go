@@ -104,6 +104,9 @@ func (n *Node) expireLoop(ctx context.Context) {
 			if removed := n.store.DeleteExpired(); removed > 0 {
 				log.Printf("store expired removed=%d", removed)
 			}
+			if cleaned := n.CleanupExpiredFileTransfers(time.Now()); cleaned > 0 {
+				log.Printf("file expired incomplete transfers removed=%d", cleaned)
+			}
 		}
 	}
 }

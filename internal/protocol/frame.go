@@ -33,6 +33,10 @@ const (
 	TypeTunnelClose     uint8 = 0x11
 	TypeAppMessage      uint8 = 0x12
 	TypeAppAck          uint8 = 0x13
+	TypeAppFileMeta     uint8 = 0x14
+	TypeAppFileChunk    uint8 = 0x15
+	TypeAppFileAck      uint8 = 0x16
+	TypeAppFileComplete uint8 = 0x17
 
 	TypeError uint8 = 0x7F
 )

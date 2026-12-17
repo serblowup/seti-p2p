@@ -99,7 +99,7 @@ func (n *Node) BuildTunnelExcluding(ctx context.Context, destination routing.Con
 	}
 	var sel tunnel.Selector
 	if useRating {
-		sel = &tunnel.RatingSelector{SubnetDiversity: n.cfg.TunnelSubnetDiversity, MinScore: 0.01}
+		sel = &tunnel.RatingSelector{SubnetDiversity: n.cfg.TunnelSubnetDiversity, MinScore: 0.0}
 	} else {
 		sel = &tunnel.RandomSelector{SubnetDiversity: n.cfg.TunnelSubnetDiversity}
 	}
@@ -108,9 +108,33 @@ func (n *Node) BuildTunnelExcluding(ctx context.Context, destination routing.Con
 	if err != nil {
 		return nil, slog, err
 	}
+	buildStart := time.Now()
 	if err := n.sendTunnelBuild(ctx, self, t, destination); err != nil {
+		// Record relay failure in ProfileStore so RatingSelector penalizes failing hops.
+		now := time.Now()
+		var he *transport.HopError
+		if errors.As(err, &he) && len(he.NodeID) == 32 {
+			n.tunnelProfiles.Update(he.NodeID, func(p *tunnel.RelayProfile) {
+				p.OnFailure(now)
+			})
+		} else {
+			for _, relay := range t.Route.Relays() {
+				n.tunnelProfiles.Update(relay.NodeID, func(p *tunnel.RelayProfile) {
+					p.Subnet = tunnel.SubnetOf(relay.Host)
+					p.OnFailure(now)
+				})
+			}
+		}
 		_, _ = t.ApplyEvent(tunnel.EventBuildFail)
 		return nil, slog, err
+	}
+	buildLatMs := float64(time.Since(buildStart).Milliseconds())
+	now := time.Now()
+	for _, relay := range t.Route.Relays() {
+		n.tunnelProfiles.Update(relay.NodeID, func(p *tunnel.RelayProfile) {
+			p.Subnet = tunnel.SubnetOf(relay.Host)
+			p.OnSuccess(buildLatMs, now)
+		})
 	}
 	if requireE2E {
 		conn := tunnel.NewTunnelConn(n.baseCtx, t.ID, n.tunnelMgr, tunnel.TunnelKindHandshake, protocol.TunnelDirForward)
@@ -368,6 +392,8 @@ func (n *Node) DeliverIncoming(tunnelID [16]byte, kind uint8, dir uint8, payload
 		return conn.Deliver(tunnel.TunnelKindHandshake, payload)
 	case tunnel.TunnelKindApp:
 		return n.deliverAppPayload(tunnelID, dir, payload)
+	case tunnel.TunnelKindFile:
+		return n.deliverFilePayload(tunnelID, dir, payload)
 	case tunnel.TunnelKindRaw:
 		t, ok := n.tunnelMgr.Get(tunnelID)
 		if !ok {

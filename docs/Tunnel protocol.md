@@ -26,6 +26,10 @@
 | `0x11` | `TypeTunnelClose` | Закрытие туннеля |
 | `0x12` | `TypeAppMessage` | Прикладное сообщение поверх E2E-туннеля |
 | `0x13` | `TypeAppAck` | Подтверждение доставки прикладного сообщения |
+| `0x14` | `TypeAppFileMeta` | Метаданные передачи файла поверх E2E-туннеля (`FileMetaPayload`, этап 7) |
+| `0x15` | `TypeAppFileChunk` | Номерной блок файла с `chunk_sha256` (`FileChunkPayload`, этап 7) |
+| `0x16` | `TypeAppFileAck` | Подтверждение метаданных/блока/сборки (`FileAckPayload`, этап 7) |
+| `0x17` | `TypeAppFileComplete` | Завершение передачи и подтверждение итогового `SHA-256` (этап 7) |
 | `0x7F` | `TypeError` | Ошибка RPC; расширена опциональным `failed_node_id` |
 
 ---
@@ -106,7 +110,8 @@ type Route struct {
 - Тип полезной нагрузки (`kind`):
   - `TunnelKindApp = 0x01` — прикладное сообщение / ACK;
   - `TunnelKindHandshake = 0x02` — сквозной E2E-handshake поверх `TunnelConn`;
-  - `TunnelKindRaw = 0x03` — произвольный payload (сырой тест ретрансляции).
+  - `TunnelKindRaw = 0x03` — произвольный payload (сырой тест ретрансляции);
+  - `TunnelKindFile = 0x04` — передача файлов поверх E2E-туннеля (`FileEnvelope`, кадры `0x14–0x17`, этап 7; см. `docs/Protocol.md` §6.3.13 и `internal/node/file.go`).
 
 Ретрансляторы пересылают `TUNNEL_DATA` строго по зафиксированному `Path`
 (в обратном направлении `relay_0` отправляет кадр на `Route.InitiatorContact`).

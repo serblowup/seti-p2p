@@ -1,0 +1,13 @@
+Restricted Underlay Topology (E7-5)
+===================================
+[net_a (internal)] : node-a1 (9211), node-a2 (9212), node-a3 (9213), gateway-ab (9201)
+[net_b (internal)] : gateway-ab (9201), node-b1 (9221), node-b2 (9222), gateway-bc (9202)
+[net_c (internal)] : gateway-bc (9202), node-c1 (9231), node-c2 (9232), node-c3 (9233)
+
+Direct IP unreachable pairs:
+  node-a1 <-> node-b1 (different isolated bridge networks)
+  node-a1 <-> node-c1 (different isolated bridge networks)
+  node-c1 <-> node-a1 (different isolated bridge networks)
+
+Overlay tunnel path:
+  node-a1 -> gateway-ab -> node-b1 -> gateway-bc -> node-c1
