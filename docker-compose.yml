@@ -1,0 +1,204 @@
+x-node-common: &node-common
+  build:
+    context: .
+    dockerfile: Dockerfile
+  networks:
+    - seti_net
+  environment: &node-env
+    SETI_STATE_DIR: /data
+    SETI_LISTEN_HOST: 0.0.0.0
+    SETI_K_BUCKET_SIZE: "4"
+    SETI_ALPHA: "3"
+    SETI_TTL_SECONDS: "180"
+    SETI_CONNECT_TIMEOUT_MS: "3000"
+    SETI_READ_TIMEOUT_MS: "5000"
+    SETI_PING_TIMEOUT_MS: "5000"
+    SETI_WRITE_TIMEOUT_MS: "5000"
+    SETI_SECURITY_ENABLED: "true"
+    SETI_SECURITY_AEAD: "aes-gcm"
+    SETI_NETWORK_SIZE: "20"
+
+services:
+  node-01:
+    <<: *node-common
+    environment:
+      <<: *node-env
+      SETI_LISTEN_PORT: "9101"
+      SETI_BOOTSTRAP_PEERS: ""
+    volumes:
+      - ./state-docker/node-01:/data
+  node-02:
+    <<: *node-common
+    depends_on: [node-01]
+    environment:
+      <<: *node-env
+      SETI_LISTEN_PORT: "9102"
+      SETI_BOOTSTRAP_PEERS: "node-01:9101"
+    volumes:
+      - ./state-docker/node-02:/data
+  node-03:
+    <<: *node-common
+    depends_on: [node-01]
+    environment:
+      <<: *node-env
+      SETI_LISTEN_PORT: "9103"
+      SETI_BOOTSTRAP_PEERS: "node-01:9101"
+    volumes:
+      - ./state-docker/node-03:/data
+  node-04:
+    <<: *node-common
+    depends_on: [node-01]
+    environment:
+      <<: *node-env
+      SETI_LISTEN_PORT: "9104"
+      SETI_BOOTSTRAP_PEERS: "node-01:9101"
+    volumes:
+      - ./state-docker/node-04:/data
+  node-05:
+    <<: *node-common
+    depends_on: [node-01]
+    environment:
+      <<: *node-env
+      SETI_LISTEN_PORT: "9105"
+      SETI_BOOTSTRAP_PEERS: "node-01:9101"
+    volumes:
+      - ./state-docker/node-05:/data
+  node-06:
+    <<: *node-common
+    depends_on: [node-01]
+    environment:
+      <<: *node-env
+      SETI_LISTEN_PORT: "9106"
+      SETI_BOOTSTRAP_PEERS: "node-01:9101"
+    volumes:
+      - ./state-docker/node-06:/data
+  node-07:
+    <<: *node-common
+    depends_on: [node-01]
+    environment:
+      <<: *node-env
+      SETI_LISTEN_PORT: "9107"
+      SETI_BOOTSTRAP_PEERS: "node-01:9101"
+    volumes:
+      - ./state-docker/node-07:/data
+  node-08:
+    <<: *node-common
+    depends_on: [node-01]
+    environment:
+      <<: *node-env
+      SETI_LISTEN_PORT: "9108"
+      SETI_BOOTSTRAP_PEERS: "node-01:9101"
+    volumes:
+      - ./state-docker/node-08:/data
+  node-09:
+    <<: *node-common
+    depends_on: [node-01]
+    environment:
+      <<: *node-env
+      SETI_LISTEN_PORT: "9109"
+      SETI_BOOTSTRAP_PEERS: "node-01:9101"
+    volumes:
+      - ./state-docker/node-09:/data
+  node-10:
+    <<: *node-common
+    depends_on: [node-01]
+    environment:
+      <<: *node-env
+      SETI_LISTEN_PORT: "9110"
+      SETI_BOOTSTRAP_PEERS: "node-01:9101"
+    volumes:
+      - ./state-docker/node-10:/data
+  node-11:
+    <<: *node-common
+    depends_on: [node-01]
+    environment:
+      <<: *node-env
+      SETI_LISTEN_PORT: "9111"
+      SETI_BOOTSTRAP_PEERS: "node-01:9101"
+    volumes:
+      - ./state-docker/node-11:/data
+  node-12:
+    <<: *node-common
+    depends_on: [node-01]
+    environment:
+      <<: *node-env
+      SETI_LISTEN_PORT: "9112"
+      SETI_BOOTSTRAP_PEERS: "node-01:9101"
+    volumes:
+      - ./state-docker/node-12:/data
+  node-13:
+    <<: *node-common
+    depends_on: [node-01]
+    environment:
+      <<: *node-env
+      SETI_LISTEN_PORT: "9113"
+      SETI_BOOTSTRAP_PEERS: "node-01:9101"
+    volumes:
+      - ./state-docker/node-13:/data
+  node-14:
+    <<: *node-common
+    depends_on: [node-01]
+    environment:
+      <<: *node-env
+      SETI_LISTEN_PORT: "9114"
+      SETI_BOOTSTRAP_PEERS: "node-01:9101"
+    volumes:
+      - ./state-docker/node-14:/data
+  node-15:
+    <<: *node-common
+    depends_on: [node-01]
+    environment:
+      <<: *node-env
+      SETI_LISTEN_PORT: "9115"
+      SETI_BOOTSTRAP_PEERS: "node-01:9101"
+    volumes:
+      - ./state-docker/node-15:/data
+  node-16:
+    <<: *node-common
+    depends_on: [node-01]
+    environment:
+      <<: *node-env
+      SETI_LISTEN_PORT: "9116"
+      SETI_BOOTSTRAP_PEERS: "node-01:9101"
+    volumes:
+      - ./state-docker/node-16:/data
+  node-17:
+    <<: *node-common
+    depends_on: [node-01]
+    environment:
+      <<: *node-env
+      SETI_LISTEN_PORT: "9117"
+      SETI_BOOTSTRAP_PEERS: "node-01:9101"
+    volumes:
+      - ./state-docker/node-17:/data
+  node-18:
+    <<: *node-common
+    depends_on: [node-01]
+    environment:
+      <<: *node-env
+      SETI_LISTEN_PORT: "9118"
+      SETI_BOOTSTRAP_PEERS: "node-01:9101"
+    volumes:
+      - ./state-docker/node-18:/data
+  node-19:
+    <<: *node-common
+    depends_on: [node-01]
+    environment:
+      <<: *node-env
+      SETI_LISTEN_PORT: "9119"
+      SETI_BOOTSTRAP_PEERS: "node-01:9101"
+    volumes:
+      - ./state-docker/node-19:/data
+  node-20:
+    <<: *node-common
+    depends_on: [node-01]
+    environment:
+      <<: *node-env
+      SETI_LISTEN_PORT: "9120"
+      SETI_BOOTSTRAP_PEERS: "node-01:9101"
+    volumes:
+      - ./state-docker/node-20:/data
+
+networks:
+  seti_net:
+    driver: bridge

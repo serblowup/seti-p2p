@@ -1,0 +1,4 @@
+scheme=multi-seed runs=30 success=30/30
+rpcs: min=5 max=9 median=6.00 mean=6.43 p95=9.00
+iters: min=2 max=3 median=2.00 mean=2.17 p95=3.00
+duration_ms: min=2 max=5 median=3.00 mean=3.30 p95=5.00

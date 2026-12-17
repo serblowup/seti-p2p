@@ -1,0 +1,5 @@
+scheme       N   K  A  conv_ok  conv_med_ms  avg_cnt  avg_bkt  nondegen  lookups  rpcs_avg  iters_avg  dur_med  dur_p95
+star        20   4  3  5/5          14622.0     8.75     4.30  PASS      30/30        6.37       2.17     3.00     4.00
+ring        20   4  3  5/5          11818.0    10.25     4.45  PASS      30/30        6.87       2.30     3.00     5.00
+tree        20   4  3  5/5          11861.0     9.05     4.25  PASS      30/30        6.50       2.20     3.00     4.00
+multi-seed  20   4  3  5/5          11859.0     9.10     4.55  PASS      30/30        6.43       2.17     3.00     5.00

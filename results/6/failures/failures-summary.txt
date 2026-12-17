@@ -1,0 +1,5 @@
+stage=6 failures (N=20, K=4, alpha=3, reps=5)
+keeper_failure:           5/5 success (median=3.0ms mean=3.4ms)
+lookup_candidate_failure: 5/5 success (median=3.0ms mean=3.4ms)
+relay_failure:            5/5 success (median=26.0ms mean=26.8ms)
+artifacts: results/6/failures

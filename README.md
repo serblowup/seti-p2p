@@ -8,13 +8,15 @@
 
 **Курсовая работа:** «Защищённая оверлейная сеть передачи данных на
 основе пиринговых протоколов».
-**Текущий статус:** этапы 1–5 завершены (транспорт, кадрирование,
+**Текущий статус:** этапы 1–6 завершены (транспорт, кадрирование,
 идентичность, Kademlia DHT, bootstrap, `PING`, `FIND_NODE`, `STORE`,
 `FIND_VALUE`, подписанные `NodeRecord`, репликация `R = 3`, TTL,
 переопубликование, псевдонимы, собственный AKE, `SecureConn`,
 replay-защита, туннельная ретрансляция через 3 ретранслятора,
 сквозная E2E-защита, прикладные сообщения, выбор кандидатов с
-журналированием, пул туннелей и автоматическое восстановление).
+журналированием, пул туннелей, автоматическое восстановление и
+масштабированный стенд `N = 20–21, K = 4` с 4 bootstrap-схемами и
+автоматическими инъекциями отказов).
 **Уровень:** продвинутый (`N = 20`, `K = 4`, `R = 3`, четыре
 bootstrap-схемы, собственный AKE на Ed25519/X25519/HKDF-SHA-256/AES-256-GCM,
 туннель из 3 ретрансляторов + пул из 3 туннелей).
@@ -134,7 +136,25 @@ bootstrap-схемы, собственный AKE на Ed25519/X25519/HKDF-SHA-25
 - Скрипт экспериментов `scripts/tunnel_experiment.sh` (`all`, `recovery`,
   `pool`, `rating`, `pcap`) и спецификация `docs/Tunnel protocol.md`.
 
-### Что НЕ реализовано (границы этапов 1–5)
+### Этап 6
+
+- `Dockerfile` и `docker-compose.yml` для запуска 20 независимых узлов
+  `node-01..node-20` в сети `seti_net` (альтернативный стенд; основной
+  прогон — `cmd/stand` + `scripts/stage6_run.sh`).
+- Оркестратор `cmd/stand/` и единый скрипт `scripts/stage6_run.sh`
+  (`stand`, `schemes`, `no-bootstrap`, `failures`).
+- Проверка операционной сходимости по ТЗ §15.1 (2 раунда ≥ 95%,
+  дрейф контактов ≤ 10%).
+- Сравнение 4 bootstrap-схем (`star`, `ring`, `tree`, `multi-seed`)
+  при неизменных параметрах (`config-diff-check.json`, `comparison.csv`),
+  доказательство невырожденности (`nondegeneracy.json`) и 30 контрольных
+  lookup на схему с `lookup-traces.jsonl`.
+- Автоматизированные сценарии работы без bootstrap (`FIND_NODE` +
+  `FIND_VALUE`, `TestNoBootstrapFindNodeAndFindValue`) и инъекций всех
+  трёх отказов (хранитель, кандидат lookup, активный ретранслятор) с
+  журналом сырых событий `events.jsonl` и `results/6/manifest.json`.
+
+### Что НЕ реализовано (границы этапов 1–6)
 
 - Передача файлов, ограниченный underlay и `tc/netem` (этап 7).
 - Сводный статистический эксперимент и графики (этап 8).
@@ -156,14 +176,15 @@ bootstrap-схемы, собственный AKE на Ed25519/X25519/HKDF-SHA-25
   `date +%s%N`.
 - (Опционально) **column** (util-linux) — для выравнивания
   `bootstrap-comparison.txt`; при отсутствии используется `cat`.
-- (Опционально) **tcpdump** — для pcap-сценария `security_experiment.sh`.
-  Требует `cap_net_raw,cap_net_admin` (`sudo setcap
-  cap_net_raw,cap_net_admin+eip $(which tcpdump)`); без capability
-  запускайте скрипт через `sudo`.
+- (Опционально) **tcpdump** — для pcap-сценариев `security_experiment.sh`
+  и `tunnel_experiment.sh pcap`. Требует `cap_net_raw,cap_net_admin`
+  (`sudo setcap cap_net_raw,cap_net_admin+eip $(which tcpdump)`);
+  без capability запускайте скрипт через `sudo`.
 - (Опционально) **tshark** — для извлечения TCP-payload в
   `security_experiment.sh`; при отсутствии используется `tcpdump -A`.
-- (Опционально) **Docker** и **docker-compose** — не используются на
-  этапах 1–4, но заготовлены для будущих этапов.
+- (Опционально) **Docker** и **docker-compose** — альтернативный стенд
+  этапа 6 (`docker compose up -d --build`); основной прогон —
+  `cmd/stand` + `scripts/stage6_run.sh`.
 
 ---
 
@@ -407,6 +428,19 @@ sudo setcap cap_net_raw,cap_net_admin+eip $(which tcpdump)   # однократ�
   `rating-comparison.txt`;
 - `tunnel-relay.pcap`, `tunnel-pcap.txt`, `tunnel-pcap-init.log`.
 
+### 5.9. Масштабированные прогоны (этап 6, `N = 20–21, K = 4`)
+
+```bash
+NODES=20 K=4 ALPHA=3 SCHEME=star RUNS=5 ./scripts/stage6_run.sh stand
+NODES=20 K=4 ALPHA=3 RUNS=5 LOOKUP_RUNS=30 SCHEMES=star,ring,tree,multi-seed ./scripts/stage6_run.sh schemes
+NODES=20 K=4 ALPHA=3 ./scripts/stage6_run.sh no-bootstrap
+NODES=20 K=4 ALPHA=3 RUNS=5 ./scripts/stage6_run.sh failures
+docker compose up -d --build
+```
+
+Артефакты сохраняются в `results/6/` (`manifest.json`, `run-*/`,
+`schemes/`, `no-bootstrap/`, `failures/`).
+
 ---
 
 ## 6. Конфигурация
@@ -559,8 +593,12 @@ echo -n "6acf086a..." > state-star/node-02/lookup.trigger
 ```text
 seti-p2p/
 ├── cmd/
-│   └── node/
-│       └── main.go
+│   ├── node/
+│   │   └── main.go
+│   └── stand/
+│       ├── main.go
+│       ├── schemes.go
+│       └── nobootstrap_failures.go
 ├── docs/
 │   ├── Architecture.md
 │   ├── Protocol.md
@@ -573,7 +611,8 @@ seti-p2p/
 │       ├── 2.md
 │       ├── 3.md
 │       ├── 4.md
-│       └── 5.md
+│       ├── 5.md
+│       └── 6.md
 ├── internal/
 │   ├── config/
 │   ├── identity/
@@ -595,7 +634,8 @@ seti-p2p/
 │   ├── compare_bootstrap_schemes.sh
 │   ├── store_experiment.sh
 │   ├── security_experiment.sh
-│   └── tunnel_experiment.sh
+│   ├── tunnel_experiment.sh
+│   └── stage6_run.sh
 ├── results/
 │   ├── 1/
 │   │   ├── serialization-bench.txt
@@ -629,18 +669,24 @@ seti-p2p/
 │   │   ├── payload.bin   (при наличии tshark)
 │   │   ├── payload.txt   (fallback)
 │   │   └── tcpdump.err
-│   └── 5/
-│       ├── selector-log.jsonl
-│       ├── rating-random.jsonl
-│       ├── rating-rating.jsonl
-│       ├── rating-comparison.txt
-│       ├── tunnel-recovery.csv
-│       ├── tunnel-recovery.txt
-│       ├── tunnel-pool.csv
-│       ├── tunnel-pool.txt
-│       ├── tunnel-relay.pcap
-│       ├── tunnel-pcap.txt
-│       └── tunnel-pcap-init.log
+│   ├── 5/
+│   │   ├── selector-log.jsonl
+│   │   ├── rating-random.jsonl
+│   │   ├── rating-rating.jsonl
+│   │   ├── rating-comparison.txt
+│   │   ├── tunnel-recovery.csv
+│   │   ├── tunnel-recovery.txt
+│   │   ├── tunnel-pool.csv
+│   │   ├── tunnel-pool.txt
+│   │   ├── tunnel-relay.pcap
+│   │   ├── tunnel-pcap.txt
+│   │   └── tunnel-pcap-init.log
+│   └── 6/
+│       ├── manifest.json
+│       ├── run-20261217-154554-star-n20/
+│       ├── schemes/
+│       ├── no-bootstrap/
+│       └── failures/
 ├── tests/
 │   ├── unit/
 │   │   ├── ake_test.go
@@ -671,6 +717,7 @@ seti-p2p/
 │       ├── republish_test.go
 │       ├── security_negative_test.go
 │       ├── security_test.go
+│       ├── stage6_no_bootstrap_test.go
 │       └── store_test.go
 ├── .gitignore
 ├── go.mod
@@ -782,7 +829,9 @@ go test ./tests/integration/... -v
   `TestBootstrapPinnedNodeID` (`bootstrap_pinning_test.go`);
 - **туннель (этап 5):** `TestTunnelBuildAndSend`,
   `TestTunnelE2EHandshake`, `TestSendMessageE2E`,
-  `TestTunnelRecovery`, `TestSelectorLogWritten`, `TestTunnelPool`.
+  `TestTunnelRecovery`, `TestSelectorLogWritten`, `TestTunnelPool`;
+- **масштабирование (этап 6):** `TestNoBootstrapFindNodeAndFindValue`
+  (`stage6_no_bootstrap_test.go`).
 
 ### Бенчмарки
 
@@ -824,8 +873,8 @@ go test ./... -count=1
   ретрансляторов, пул и восстановление).
 - **`docs/sprints/1.md`**, **`docs/sprints/2.md`**,
   **`docs/sprints/3.md`**, **`docs/sprints/4.md`**,
-  **`docs/sprints/5.md`** — отчёты по этапам с таблицами
-  «требование → где реализовано».
+  **`docs/sprints/5.md`**, **`docs/sprints/6.md`** — отчёты по этапам
+  с таблицами «требование → где реализовано».
 
 ---
 
@@ -975,17 +1024,27 @@ NODES=5 K=3 SCHEME=star RUNS=3 KILL_REPLICA=0 ./scripts/store_experiment.sh
 
 | Сценарий | Результат | Артефакты |
 |---|---|---|
-| Восстановление после отказа ретранслятора (E5-6) | `30/30 delivered`, `30/30 recovered`, `rtt_ms`: 8–10 мс | `results/5/tunnel-recovery.csv`, `tunnel-recovery.txt` |
-| Пул туннелей и переключение без прямого fallback (E5-8) | `30/30 delivered`, `30/30 switched`, `rtt_ms`: 3–10 мс | `results/5/tunnel-pool.csv`, `tunnel-pool.txt` |
-| Выбор кандидатов `random` vs `rating` (E5-7) | `random: 5`, `rating: 5` (10 записей в `selector-log.jsonl`) | `results/5/rating-random.jsonl`, `rating-rating.jsonl`, `selector-log.jsonl`, `rating-comparison.txt` |
-| Захват pcap на 21-узловом стенде (E5-4) | `PASS: no plaintext application payload in pcap` (136 пакетов, 23 147 байт) | `results/5/tunnel-relay.pcap`, `tunnel-pcap.txt`, `tunnel-pcap-init.log` |
+| Восстановление после отказа ретранслятора (E5-6) | `30/30 delivered`, `30/30 recovered`, `rtt_ms`: 11–14 мс (медиана 12 мс) | `results/5/tunnel-recovery.csv`, `tunnel-recovery.txt` |
+| Пул туннелей и переключение без прямого fallback (E5-8) | `30/30 delivered`, `30/30 switched`, `standby_count=3`, `rtt_ms`: 4–16 мс (медиана 6 мс) | `results/5/tunnel-pool.csv`, `tunnel-pool.txt` |
+| Выбор кандидатов `random` vs `rating` (E5-7) | `random: 5`, `rating: 5` (`mode=random`/`mode=rating`, `n=20`, `k=4`, `alpha=3`) | `results/5/rating-random.jsonl`, `rating-rating.jsonl`, `selector-log.jsonl`, `rating-comparison.txt` |
+| Захват pcap на 21-узловом стенде (E5-4) | `PASS: no plaintext application payload in pcap` (16 275 байт, 70 пакетов) | `results/5/tunnel-relay.pcap`, `tunnel-pcap.txt`, `tunnel-pcap-init.log` |
 
 Все тесты (`go test ./... -count=1`) зелёные: `internal/protocol`,
 `internal/security`, `tests/unit`, `tests/integration`.
 
 ---
 
-## 16. Ограничения
+## 16. Результаты этапа 6 (`N = 20–21, K = 4, ALPHA = 3, R = 3`)
+
+- **Стенд и сходимость (E6-1):** `5/5` (`converged=true`, дрейф `1.33%–7.25%`, `11.7–15.5 с`, `last_run contacts=201->214 drift=6.47% duration=12065ms`) — `results/6/run-20261217-154554-star-n20/`.
+- **4 bootstrap-схемы (E6-2, E6-3, E6-4, E6-7):** `star`, `ring`, `tree`, `multi-seed` — `config-diff-check.json` (`identical=true`), `nondegeneracy=PASS` на всех 4 схемах, `30/30` (120/120) контрольных lookup через промежуточный узел (`rpcs_avg` `6.37–6.87`, `iters_avg` `2.17–2.30`, медиана `3.00 мс`, p95 `4.00–5.00 мс`) — `results/6/schemes/comparison.csv`.
+- **Работа без bootstrap (E6-5):** после остановки seed `FIND_NODE 10/10`, `FIND_VALUE 10/10` — `results/6/no-bootstrap/`.
+- **Инъекции 3 отказов (E6-6):** `keeper_failure 5/5` (медиана `3.0 мс`), `lookup_candidate_failure 5/5` (`3.0 мс`), `relay_failure 5/5` (`26.0 мс`, `recovered=true`, `direct_fallback=false`) — `results/6/failures/`.
+- **Итоговый манифест (E6-8):** `results/6/manifest.json`.
+
+---
+
+## 17. Ограничения
 
 - **Loopback-развёртывание.** Нулевые задержки, отсутствие реальных
   сетевых эффектов. Метрики времени (1 мс) не переносятся на реальные
@@ -1020,11 +1079,8 @@ NODES=5 K=3 SCHEME=star RUNS=3 KILL_REPLICA=0 ./scripts/store_experiment.sh
 
 ---
 
-## 17. Дальнейшие этапы
+## 18. Дальнейшие этапы
 
-- **Этап 6.** Масштабирование и автоматизация стенда выбранного
-  масштаба (`N = 20–21`, `K = 4`), четыре bootstrap-схемы, серии
-  lookup и сценарии отказов.
 - **Этап 7.** Расширение: передача файлов с SHA-256, ограниченный
   underlay, управляемая деградация `tc/netem`, сравнение профиля
   ретрансляторов, исследовательская защита от Sybil/Eclipse.

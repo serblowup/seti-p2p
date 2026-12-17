@@ -1,0 +1,6 @@
+run,scheme,n,k,alpha,round1_success_pct,round2_success_pct,contacts_before,contacts_after,drift_pct,converged,duration_ms
+1,star,20,4,3,100.0,100.0,205,222,8.29,true,11848
+2,star,20,4,3,100.0,100.0,225,232,3.11,true,15027
+3,star,20,4,3,100.0,100.0,208,226,8.65,true,11863
+4,star,20,4,3,100.0,100.0,227,240,5.73,true,14622
+5,star,20,4,3,100.0,100.0,229,236,3.06,true,15027

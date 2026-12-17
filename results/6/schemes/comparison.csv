@@ -1,0 +1,5 @@
+scheme,n,k,alpha,conv_runs,conv_ok,conv_median_ms,avg_contacts,avg_nonempty_buckets,nondegeneracy,lookup_runs,lookup_ok,rpcs_mean,iters_mean,dur_min_ms,dur_max_ms,dur_median_ms,dur_mean_ms,dur_p95_ms
+star,20,4,3,5,5,14622.0,8.75,4.30,PASS,30,30,6.37,2.17,2,4,3.00,3.07,4.00
+ring,20,4,3,5,5,11818.0,10.25,4.45,PASS,30,30,6.87,2.30,2,5,3.00,3.33,5.00
+tree,20,4,3,5,5,11861.0,9.05,4.25,PASS,30,30,6.50,2.20,2,5,3.00,3.23,4.00
+multi-seed,20,4,3,5,5,11859.0,9.10,4.55,PASS,30,30,6.43,2.17,2,5,3.00,3.30,5.00

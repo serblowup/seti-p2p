@@ -1,0 +1,21 @@
+{
+  "scheme": "ring",
+  "n": 20,
+  "k": 4,
+  "alpha": 3,
+  "convergence_runs": 5,
+  "convergence_converged": 5,
+  "convergence_median_ms": 11818,
+  "avg_contacts": 10.25,
+  "avg_nonempty_buckets": 4.45,
+  "nondegeneracy_verdict": "PASS",
+  "lookup_runs": 30,
+  "lookup_success": 30,
+  "lookup_rpcs_mean": 6.866666666666666,
+  "lookup_iters_mean": 2.3,
+  "lookup_duration_min_ms": 2,
+  "lookup_duration_max_ms": 5,
+  "lookup_duration_median_ms": 3,
+  "lookup_duration_mean_ms": 3.3333333333333335,
+  "lookup_duration_p95_ms": 5
+}

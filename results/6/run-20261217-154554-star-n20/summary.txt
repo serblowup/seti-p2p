@@ -1,0 +1,4 @@
+stage=6 cmd=stand run_id=run-20261217-154554-star-n20 scheme=star n=20 k=4 alpha=3
+runs=5 converged=5/5
+last_run: unique_node_ids=20/20 keys_present=20/20 round1=100.0% round2=100.0% contacts=201->214 drift=6.47% duration=12065ms
+artifacts: results/6/run-20261217-154554-star-n20

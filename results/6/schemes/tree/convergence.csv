@@ -1,0 +1,6 @@
+run,scheme,n,k,alpha,round1_success_pct,round2_success_pct,contacts_before,contacts_after,drift_pct,converged,duration_ms
+1,tree,20,4,3,100.0,100.0,210,219,4.29,true,11865
+2,tree,20,4,3,100.0,100.0,208,223,7.21,true,11662
+3,tree,20,4,3,100.0,100.0,212,229,8.02,true,11861
+4,tree,20,4,3,100.0,100.0,208,224,7.69,true,11862
+5,tree,20,4,3,100.0,100.0,214,225,5.14,true,11860

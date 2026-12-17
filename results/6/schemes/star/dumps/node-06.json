@@ -1,0 +1,97 @@
+{
+  "node_id": "f15cc4bcaaf3e62b87f363599e8080f5b01dd80fb3244cc2ac59bd3e1453915e",
+  "total_contacts": 13,
+  "non_empty_buckets": 5,
+  "buckets": [
+    {
+      "index": 0,
+      "contacts": [
+        {
+          "node_id": "71ee88febb7deb982c22d4de7f7ea60bda8b3e15904366d4312449725804191b",
+          "host": "127.0.0.1",
+          "port": 19103
+        },
+        {
+          "node_id": "443c8b6280acfb91d2c0777691aee5a7ec20bb0eb1a816125cf3746ecc362b21",
+          "host": "127.0.0.1",
+          "port": 19102
+        },
+        {
+          "node_id": "44fd6e7d7c5330b5992bddc154498855a549f9630a5953061e74d8398f22b1cc",
+          "host": "127.0.0.1",
+          "port": 19105
+        },
+        {
+          "node_id": "07c15ffc3df89dd720e8ee1ae88f3aa7e55d7ea56bd9c94b171ba85e54f82a61",
+          "host": "127.0.0.1",
+          "port": 19101
+        }
+      ]
+    },
+    {
+      "index": 1,
+      "contacts": [
+        {
+          "node_id": "bf345585b82cd98b218572c0c58eef725d116c645de7a48cd4ca4cc0d3ff0286",
+          "host": "127.0.0.1",
+          "port": 19113
+        },
+        {
+          "node_id": "98b2afb8983e0feee90c0e0468cc4cf986b74a999623fbed97af602196237c22",
+          "host": "127.0.0.1",
+          "port": 19115
+        },
+        {
+          "node_id": "ab9b4de3277a6407d3e5da13c7de9b78354ff9378afd99dd244158f061a76865",
+          "host": "127.0.0.1",
+          "port": 19119
+        }
+      ]
+    },
+    {
+      "index": 2,
+      "contacts": [
+        {
+          "node_id": "cc731ce1b0ddd63f985cc943d6ff769fae0d98d195e7a644fe7d21dae0e4c51c",
+          "host": "127.0.0.1",
+          "port": 19118
+        },
+        {
+          "node_id": "d4ad3a48d4ef987b2df0868f4c9c3c0cf5ec17de63af796ec8f015792040351f",
+          "host": "127.0.0.1",
+          "port": 19120
+        }
+      ]
+    },
+    {
+      "index": 3,
+      "contacts": [
+        {
+          "node_id": "ed0f0b8f060324fbd968396f24799dad5616e37d0b10cf8b3ebd46e3e0638437",
+          "host": "127.0.0.1",
+          "port": 19108
+        },
+        {
+          "node_id": "e609b089fb7758213f27d0feea0c318a3159cefbfcd0e3e37660f3dd350ccb49",
+          "host": "127.0.0.1",
+          "port": 19112
+        }
+      ]
+    },
+    {
+      "index": 4,
+      "contacts": [
+        {
+          "node_id": "ffb59deb3ad7142492cedc8df36d49acede0d213f14a1e0d15c91a40f56bc9d0",
+          "host": "127.0.0.1",
+          "port": 19109
+        },
+        {
+          "node_id": "f90e155b0de98a6c557b5ccf09c3554cab740a93c1eb8dc31a3ea417d16fed27",
+          "host": "127.0.0.1",
+          "port": 19114
+        }
+      ]
+    }
+  ]
+}

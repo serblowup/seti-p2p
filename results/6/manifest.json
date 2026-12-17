@@ -1,0 +1,52 @@
+{
+  "stage": 6,
+  "level": "advanced",
+  "generated_at": "2026-12-17T18:55:00Z",
+  "time_base": "UTC / monotonic duration_ms",
+  "go_version": "go1.27.5",
+  "parameters": {
+    "n": 20,
+    "n_tunnel": 21,
+    "k_bucket_size": 4,
+    "alpha": 3,
+    "replication_factor": 3,
+    "ttl_seconds": 180,
+    "timeouts_ms": {
+      "connect": 3000,
+      "read": 5000,
+      "ping": 5000,
+      "write": 5000
+    },
+    "security": "ake+aes-256-gcm",
+    "tunnel_min_relays": 3,
+    "tunnel_max_hops": 5,
+    "tunnel_pool_size": 3
+  },
+  "artifacts": {
+    "e6_1_stand": "results/6/run-20261217-154554-star-n20/",
+    "e6_2_e6_3_e6_4_e6_7_schemes": "results/6/schemes/",
+    "e6_5_no_bootstrap": "results/6/no-bootstrap/",
+    "e6_6_failures": "results/6/failures/"
+  },
+  "summary": {
+    "stand_convergence": "5/5",
+    "schemes_nondegeneracy": {
+      "star": "PASS",
+      "ring": "PASS",
+      "tree": "PASS",
+      "multi-seed": "PASS"
+    },
+    "schemes_control_lookups": {
+      "star": "30/30",
+      "ring": "30/30",
+      "tree": "30/30",
+      "multi-seed": "30/30"
+    },
+    "config_invariance": true,
+    "no_bootstrap_find_node": "10/10",
+    "no_bootstrap_find_value": "10/10",
+    "keeper_failure": "5/5",
+    "lookup_candidate_failure": "5/5",
+    "relay_failure": "5/5"
+  }
+}

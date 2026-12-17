@@ -1,0 +1,140 @@
+[
+  {
+    "node": 1,
+    "port": 19131,
+    "bootstrap_ports": []
+  },
+  {
+    "node": 2,
+    "port": 19132,
+    "bootstrap_ports": [
+      19131
+    ]
+  },
+  {
+    "node": 3,
+    "port": 19133,
+    "bootstrap_ports": [
+      19132
+    ]
+  },
+  {
+    "node": 4,
+    "port": 19134,
+    "bootstrap_ports": [
+      19133
+    ]
+  },
+  {
+    "node": 5,
+    "port": 19135,
+    "bootstrap_ports": [
+      19134
+    ]
+  },
+  {
+    "node": 6,
+    "port": 19136,
+    "bootstrap_ports": [
+      19135
+    ]
+  },
+  {
+    "node": 7,
+    "port": 19137,
+    "bootstrap_ports": [
+      19136
+    ]
+  },
+  {
+    "node": 8,
+    "port": 19138,
+    "bootstrap_ports": [
+      19137
+    ]
+  },
+  {
+    "node": 9,
+    "port": 19139,
+    "bootstrap_ports": [
+      19138
+    ]
+  },
+  {
+    "node": 10,
+    "port": 19140,
+    "bootstrap_ports": [
+      19139
+    ]
+  },
+  {
+    "node": 11,
+    "port": 19141,
+    "bootstrap_ports": [
+      19140
+    ]
+  },
+  {
+    "node": 12,
+    "port": 19142,
+    "bootstrap_ports": [
+      19141
+    ]
+  },
+  {
+    "node": 13,
+    "port": 19143,
+    "bootstrap_ports": [
+      19142
+    ]
+  },
+  {
+    "node": 14,
+    "port": 19144,
+    "bootstrap_ports": [
+      19143
+    ]
+  },
+  {
+    "node": 15,
+    "port": 19145,
+    "bootstrap_ports": [
+      19144
+    ]
+  },
+  {
+    "node": 16,
+    "port": 19146,
+    "bootstrap_ports": [
+      19145
+    ]
+  },
+  {
+    "node": 17,
+    "port": 19147,
+    "bootstrap_ports": [
+      19146
+    ]
+  },
+  {
+    "node": 18,
+    "port": 19148,
+    "bootstrap_ports": [
+      19147
+    ]
+  },
+  {
+    "node": 19,
+    "port": 19149,
+    "bootstrap_ports": [
+      19148
+    ]
+  },
+  {
+    "node": 20,
+    "port": 19150,
+    "bootstrap_ports": [
+      19149
+    ]
+  }
+]

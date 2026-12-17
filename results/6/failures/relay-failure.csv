@@ -1,0 +1,6 @@
+run,old_tunnel,killed_relay,new_tunnel,recovered,direct_fallback,delivered,recovery_ms
+1,3e7cf843,76dd32a0,1c074252,true,false,true,26
+2,e48b2c18,8aacea5e,7e0b9962,true,false,true,28
+3,761c8f33,2eb18a0f,4d4fbe59,true,false,true,25
+4,cb842c57,b6795d10,3992a29c,true,false,true,29
+5,d45961fb,8a7211a1,bddb2923,true,false,true,26
