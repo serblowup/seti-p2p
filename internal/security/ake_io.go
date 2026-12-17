@@ -3,7 +3,6 @@ package security
 import (
 	"errors"
 	"io"
-
 	"seti-p2p/internal/protocol"
 )
 

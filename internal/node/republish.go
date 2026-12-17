@@ -34,8 +34,48 @@ func (n *Node) republishLoop(ctx context.Context) {
 	}
 }
 
+func (n *Node) trackOwnRecord(rec *store.NodeRecord) {
+	if rec == nil || !bytesEqual(rec.NodeID, n.nodeID) {
+		return
+	}
+	key, err := rec.Key()
+	if err != nil {
+		return
+	}
+	cp := *rec
+	cp.NodeID = append([]byte(nil), rec.NodeID...)
+	cp.IdentityPublicKey = append([]byte(nil), rec.IdentityPublicKey...)
+	cp.Signature = append([]byte(nil), rec.Signature...)
+	cp.Addresses = append([]string(nil), rec.Addresses...)
+
+	n.ownMu.Lock()
+	defer n.ownMu.Unlock()
+	if n.ownRecords == nil {
+		n.ownRecords = make(map[string]*store.NodeRecord)
+	}
+	n.ownRecords[string(key)] = &cp
+}
+
+func (n *Node) ownRecordsSnapshot() []*store.NodeRecord {
+	n.ownMu.RLock()
+	defer n.ownMu.RUnlock()
+	out := make([]*store.NodeRecord, 0, len(n.ownRecords))
+	for _, rec := range n.ownRecords {
+		cp := *rec
+		cp.NodeID = append([]byte(nil), rec.NodeID...)
+		cp.IdentityPublicKey = append([]byte(nil), rec.IdentityPublicKey...)
+		cp.Signature = append([]byte(nil), rec.Signature...)
+		cp.Addresses = append([]string(nil), rec.Addresses...)
+		out = append(out, &cp)
+	}
+	return out
+}
+
 func (n *Node) republishOnce(ctx context.Context) {
-	own := n.store.OwnRecords(n.nodeID)
+	own := n.ownRecordsSnapshot()
+	if len(own) == 0 {
+		own = n.store.OwnRecords(n.nodeID)
+	}
 	if len(own) == 0 {
 		return
 	}

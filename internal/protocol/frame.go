@@ -25,6 +25,15 @@ const (
 	TypeAKEResp uint8 = 0x0A
 	TypeAKEFin  uint8 = 0x0B
 
+	TypeTunnelBuild     uint8 = 0x0C
+	TypeTunnelBuildOK   uint8 = 0x0D
+	TypeTunnelBuildFail uint8 = 0x0E
+	TypeTunnelData      uint8 = 0x0F
+	TypeTunnelAck       uint8 = 0x10
+	TypeTunnelClose     uint8 = 0x11
+	TypeAppMessage      uint8 = 0x12
+	TypeAppAck          uint8 = 0x13
+
 	TypeError uint8 = 0x7F
 )
 

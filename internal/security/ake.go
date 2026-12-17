@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"sync"
-
 	"seti-p2p/internal/identity"
 	"seti-p2p/internal/protocol"
 )
@@ -32,7 +31,6 @@ func ClientHandshake(conn io.ReadWriter, selfPriv ed25519.PrivateKey, expectedPe
 	if _, err := rand.Read(sessionID); err != nil {
 		return nil, err
 	}
-
 	selfPub := selfPriv.Public().(ed25519.PublicKey)
 	selfNodeID, err := identity.NodeIDFromPublicKey(selfPub)
 	if err != nil {
@@ -42,7 +40,6 @@ func ClientHandshake(conn io.ReadWriter, selfPriv ed25519.PrivateKey, expectedPe
 	if err != nil {
 		return nil, err
 	}
-
 	init := protocol.AKEInitPayload{
 		InitiatorNodeID:         selfNodeID,
 		InitiatorIdentityPubDER: selfDER,
@@ -65,7 +62,6 @@ func ClientHandshake(conn io.ReadWriter, selfPriv ed25519.PrivateKey, expectedPe
 	if len(expectedPeerID) > 0 && subtle.ConstantTimeCompare(resp.ResponderNodeID, expectedPeerID) != 1 {
 		return nil, errors.New("ake: responder node_id mismatch")
 	}
-
 	peerPub, err := identity.ParsePublicKeyDER(resp.ResponderIdentityPubDER)
 	if err != nil {
 		return nil, fmt.Errorf("ake: parse responder pub: %w", err)
@@ -73,7 +69,6 @@ func ClientHandshake(conn io.ReadWriter, selfPriv ed25519.PrivateKey, expectedPe
 	if err := identity.VerifyNodeID(resp.ResponderNodeID, peerPub); err != nil {
 		return nil, fmt.Errorf("ake: responder node_id mismatch: %w", err)
 	}
-
 	t := &Transcript{
 		InitiatorNodeID:         selfNodeID,
 		InitiatorIdentityPubDER: selfDER,
@@ -88,7 +83,6 @@ func ClientHandshake(conn io.ReadWriter, selfPriv ed25519.PrivateKey, expectedPe
 	if !ed25519.Verify(peerPub, t.Bytes(), resp.Signature) {
 		return nil, errors.New("ake: responder signature invalid")
 	}
-
 	peerEph, err := ecdh.X25519().NewPublicKey(resp.ResponderEphemeralPub)
 	if err != nil {
 		return nil, fmt.Errorf("ake: responder ephemeral: %w", err)
@@ -97,12 +91,10 @@ func ClientHandshake(conn io.ReadWriter, selfPriv ed25519.PrivateKey, expectedPe
 	if err != nil {
 		return nil, fmt.Errorf("ake: ecdh: %w", err)
 	}
-
 	sigI := ed25519.Sign(selfPriv, t.Bytes())
 	if err := writeAKE(conn, protocol.TypeAKEFin, protocol.AKEFinPayload{Signature: sigI}); err != nil {
 		return nil, err
 	}
-
 	sess, err := deriveSession(ss, t)
 	if err != nil {
 		return nil, err
@@ -139,7 +131,6 @@ func ServerHandshake(conn io.ReadWriter, selfPriv ed25519.PrivateKey, replay *Se
 	if err != nil {
 		return nil, fmt.Errorf("ake: initiator ephemeral: %w", err)
 	}
-
 	eph, err := ecdh.X25519().GenerateKey(rand.Reader)
 	if err != nil {
 		return nil, err
@@ -148,7 +139,6 @@ func ServerHandshake(conn io.ReadWriter, selfPriv ed25519.PrivateKey, replay *Se
 	if _, err := rand.Read(nonceR); err != nil {
 		return nil, err
 	}
-
 	selfPub := selfPriv.Public().(ed25519.PublicKey)
 	selfNodeID, err := identity.NodeIDFromPublicKey(selfPub)
 	if err != nil {
@@ -158,7 +148,6 @@ func ServerHandshake(conn io.ReadWriter, selfPriv ed25519.PrivateKey, replay *Se
 	if err != nil {
 		return nil, err
 	}
-
 	t := &Transcript{
 		InitiatorNodeID:         init.InitiatorNodeID,
 		InitiatorIdentityPubDER: init.InitiatorIdentityPubDER,
@@ -171,7 +160,6 @@ func ServerHandshake(conn io.ReadWriter, selfPriv ed25519.PrivateKey, replay *Se
 		SessionID:               init.SessionID,
 	}
 	sigR := ed25519.Sign(selfPriv, t.Bytes())
-
 	resp := protocol.AKERespPayload{
 		ResponderNodeID:         selfNodeID,
 		ResponderIdentityPubDER: selfDER,
@@ -183,7 +171,6 @@ func ServerHandshake(conn io.ReadWriter, selfPriv ed25519.PrivateKey, replay *Se
 	if err := writeAKE(conn, protocol.TypeAKEResp, resp); err != nil {
 		return nil, err
 	}
-
 	fin, err := readAKEFin(conn)
 	if err != nil {
 		return nil, err
@@ -191,7 +178,6 @@ func ServerHandshake(conn io.ReadWriter, selfPriv ed25519.PrivateKey, replay *Se
 	if !ed25519.Verify(peerPub, t.Bytes(), fin.Signature) {
 		return nil, errors.New("ake: initiator signature invalid")
 	}
-
 	ss, err := eph.ECDH(peerEph)
 	if err != nil {
 		return nil, fmt.Errorf("ake: ecdh: %w", err)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -62,6 +63,9 @@ func (n *Node) Put(ctx context.Context, rec *store.NodeRecord) (StorePutResult, 
 
 	localErr := n.store.Put(rec)
 	res.LocalStored = localErr == nil
+	if localErr == nil {
+		n.trackOwnRecord(rec)
+	}
 
 	lookupRes, err := n.Lookup(ctx, key)
 	if err != nil {
@@ -74,8 +78,8 @@ func (n *Node) Put(ctx context.Context, rec *store.NodeRecord) (StorePutResult, 
 		return res, nil
 	}
 
-	replicas := selectReplicasByXOR(n.nodeID, lookupRes.Closest, ReplicationFactor)
-	if len(replicas) == 0 {
+	candidates := orderCandidatesByXOR(key, lookupRes.Closest, lookupRes.Discovered, n.table.Nearest(key, n.cfg.KBucketSize*4))
+	if len(candidates) == 0 {
 		res.DurationMs = time.Since(start).Milliseconds()
 		if localErr != nil {
 			return res, fmt.Errorf("put: no candidates for replication and local store failed: %w", localErr)
@@ -89,33 +93,49 @@ func (n *Node) Put(ctx context.Context, rec *store.NodeRecord) (StorePutResult, 
 		c   routing.Contact
 		err error
 	}
-	acks := make(chan ack, len(replicas))
-	var wg sync.WaitGroup
-	for _, c := range replicas {
-		res.Replicas++
-		if bytesEqual(c.NodeID, n.nodeID) {
-			if localErr == nil {
-				res.Acks++
-				self, _ := n.SelfContact()
-				res.StoredAt = append(res.StoredAt, self)
-			}
-			continue
-		}
-		wg.Add(1)
-		go func(c routing.Contact) {
-			defer wg.Done()
-			err := n.sendStore(ctx, c, rec)
-			acks <- ack{c: c, err: err}
-		}(c)
+	initialCount := ReplicationFactor
+	if initialCount > len(candidates) {
+		initialCount = len(candidates)
 	}
-	wg.Wait()
-	close(acks)
-
-	for a := range acks {
-		if a.err == nil {
-			res.Acks++
-			res.StoredAt = append(res.StoredAt, a.c)
+	sendBatch := func(batch []routing.Contact) {
+		acks := make(chan ack, len(batch))
+		var wg sync.WaitGroup
+		for _, c := range batch {
+			res.Replicas++
+			if bytesEqual(c.NodeID, n.nodeID) {
+				if localErr == nil {
+					res.Acks++
+					self, _ := n.SelfContact()
+					res.StoredAt = append(res.StoredAt, self)
+				}
+				continue
+			}
+			wg.Add(1)
+			go func(c routing.Contact) {
+				defer wg.Done()
+				err := n.sendStore(ctx, c, rec)
+				acks <- ack{c: c, err: err}
+			}(c)
 		}
+		wg.Wait()
+		close(acks)
+		for a := range acks {
+			if a.err == nil {
+				res.Acks++
+				res.StoredAt = append(res.StoredAt, a.c)
+			}
+		}
+	}
+
+	sendBatch(candidates[:initialCount])
+	for idx := initialCount; idx < len(candidates) && res.Acks < ReplicationFactor; {
+		need := ReplicationFactor - res.Acks
+		end := idx + need
+		if end > len(candidates) {
+			end = len(candidates)
+		}
+		sendBatch(candidates[idx:end])
+		idx = end
 	}
 
 	res.Success = res.Acks >= StoreAckThreshold
@@ -233,16 +253,25 @@ func (n *Node) sendStore(ctx context.Context, target routing.Contact, rec *store
 	return nil
 }
 
-func selectReplicasByXOR(selfID []byte, closest []routing.Contact, k int) []routing.Contact {
-	if k <= 0 || len(closest) == 0 {
-		return nil
-	}
-	out := make([]routing.Contact, 0, k)
-	for _, c := range closest {
-		out = append(out, c)
-		if len(out) == k {
-			break
+func orderCandidatesByXOR(key []byte, groups ...[]routing.Contact) []routing.Contact {
+	seen := make(map[string]struct{})
+	var out []routing.Contact
+	for _, g := range groups {
+		for _, c := range g {
+			if len(c.NodeID) != 32 {
+				continue
+			}
+			k := string(c.NodeID)
+			if _, dup := seen[k]; dup {
+				continue
+			}
+			seen[k] = struct{}{}
+			out = append(out, c)
 		}
 	}
+	sort.SliceStable(out, func(i, j int) bool {
+		return routing.XorDistance(out[i].NodeID, key).Cmp(
+			routing.XorDistance(out[j].NodeID, key)) < 0
+	})
 	return out
 }

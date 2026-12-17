@@ -20,17 +20,41 @@ type RPCClient struct {
 	Sec *security.Client
 }
 
+func remainingTimeout(ctx context.Context, fallback time.Duration) (time.Duration, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	if dl, ok := ctx.Deadline(); ok {
+		rem := time.Until(dl)
+		if rem <= 0 {
+			return 0, context.DeadlineExceeded
+		}
+		if fallback <= 0 || rem < fallback {
+			return rem, nil
+		}
+	}
+	return fallback, nil
+}
+
 func (c *RPCClient) Call(ctx context.Context, peer routing.Contact, req *protocol.Frame, expectedResponseType uint8) (*protocol.Frame, error) {
 	if c.Sec == nil {
 		return nil, errors.New("rpc: security client not configured")
 	}
-	conn, err := Dial(ctx, peer.Host, peer.Port, c.ConnectTO)
+	dialTO, err := remainingTimeout(ctx, c.ConnectTO)
+	if err != nil {
+		return nil, err
+	}
+	conn, err := Dial(ctx, peer.Host, peer.Port, dialTO)
 	if err != nil {
 		return nil, err
 	}
 	defer conn.Close()
 
-	hsCtx, hsCancel := context.WithTimeout(ctx, c.ConnectTO)
+	hsTO, err := remainingTimeout(ctx, c.ConnectTO)
+	if err != nil {
+		return nil, err
+	}
+	hsCtx, hsCancel := context.WithTimeout(ctx, hsTO)
 	defer hsCancel()
 	hs, err := c.Sec.Handshake(hsCtx, conn, peer.NodeID)
 	if err != nil {
@@ -39,11 +63,19 @@ func (c *RPCClient) Call(ctx context.Context, peer routing.Contact, req *protoco
 	sc := security.NewSecureConn(conn, hs.Session, true)
 	defer sc.Close()
 
-	if err := sc.WriteFrame(req, c.WriteTO); err != nil {
+	writeTO, err := remainingTimeout(ctx, c.WriteTO)
+	if err != nil {
+		return nil, err
+	}
+	if err := sc.WriteFrame(req, writeTO); err != nil {
 		return nil, err
 	}
 	for {
-		resp, err := sc.ReadFrame(c.ReadTO)
+		readTO, err := remainingTimeout(ctx, c.ReadTO)
+		if err != nil {
+			return nil, err
+		}
+		resp, err := sc.ReadFrame(readTO)
 		if err != nil {
 			return nil, err
 		}
@@ -52,7 +84,11 @@ func (c *RPCClient) Call(ctx context.Context, peer routing.Contact, req *protoco
 		}
 		if resp.Type == protocol.TypeError {
 			ep, _ := protocol.DecodeError(resp.Payload)
-			return nil, errors.New("peer error: " + ep.Code + ": " + ep.Message)
+			baseErr := errors.New("peer error: " + ep.Code + ": " + ep.Message)
+			if len(ep.FailedNodeID) == 32 {
+				return nil, &HopError{NodeID: append([]byte(nil), ep.FailedNodeID...), Err: baseErr}
+			}
+			return nil, baseErr
 		}
 		if resp.Type != expectedResponseType {
 			return nil, errors.New("unexpected response type")

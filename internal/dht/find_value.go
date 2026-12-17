@@ -111,7 +111,7 @@ func (fv *FindValue) Run(ctx context.Context, key []byte) FindValueResult {
 		res.Trace = append(res.Trace, trace)
 
 		respondedClosest := all.respondedClosest(key, fv.Cfg.KBucketSize)
-		if !all.hasUnqueriedCloserThan(key, queried, failed, respondedClosest) {
+		if !all.hasUnqueriedCloserThan(key, queried, failed, respondedClosest, fv.Cfg.KBucketSize) {
 			break
 		}
 	}

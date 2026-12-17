@@ -101,7 +101,11 @@ func (n *Node) handleFindValue(f *protocol.Frame) (*protocol.Frame, error) {
 }
 
 func (n *Node) PutLocal(rec *store.NodeRecord) error {
-	return n.store.Put(rec)
+	if err := n.store.Put(rec); err != nil {
+		return err
+	}
+	n.trackOwnRecord(rec)
+	return nil
 }
 
 func (n *Node) PutLocalUnchecked(rec *store.NodeRecord) {

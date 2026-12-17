@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
-
 	"seti-p2p/internal/store"
 )
 
@@ -39,8 +38,9 @@ type FindNodeResponsePayload struct {
 }
 
 type ErrorPayload struct {
-	Code    string `json:"code"`
-	Message string `json:"message"`
+	Code         string `json:"code"`
+	Message      string `json:"message"`
+	FailedNodeID []byte `json:"failed_node_id,omitempty"`
 }
 
 type StoreRequestPayload struct {
@@ -84,6 +84,71 @@ type AKERespPayload struct {
 
 type AKEFinPayload struct {
 	Signature []byte `json:"signature"`
+}
+
+type TunnelBuildPayload struct {
+	TunnelID      [16]byte      `json:"tunnel_id"`
+	Path          []ContactWire `json:"path"`
+	HopIndex      uint8         `json:"hop_index"`
+	MaxHops       uint8         `json:"max_hops"`
+	ExpiresAtUnix int64         `json:"expires_at_unix"`
+	InitNodeID    []byte        `json:"init_node_id"`
+	InitContact   ContactWire   `json:"init_contact"`
+	E2EPub        []byte        `json:"e2e_pub"`
+	E2ENonce      []byte        `json:"e2e_nonce"`
+}
+
+type TunnelBuildOKPayload struct {
+	TunnelID       [16]byte    `json:"tunnel_id"`
+	HopIndex       uint8       `json:"hop_index"`
+	Relay          ContactWire `json:"relay"`
+	AcceptedAtUnix int64       `json:"accepted_at_unix"`
+}
+
+type TunnelBuildFailPayload struct {
+	TunnelID [16]byte `json:"tunnel_id"`
+	HopIndex uint8    `json:"hop_index"`
+	Reason   string   `json:"reason"`
+}
+
+const (
+	TunnelDirForward  uint8 = 0x01
+	TunnelDirBackward uint8 = 0x02
+)
+
+type TunnelDataPayload struct {
+	TunnelID   [16]byte `json:"tunnel_id"`
+	Seq        uint64   `json:"seq"`
+	Kind       uint8    `json:"kind"`
+	Dir        uint8    `json:"dir"`
+	Ciphertext []byte   `json:"ciphertext"`
+	Nonce      []byte   `json:"nonce"`
+}
+
+type TunnelAckPayload struct {
+	TunnelID [16]byte `json:"tunnel_id"`
+	Seq      uint64   `json:"seq"`
+}
+
+type TunnelClosePayload struct {
+	TunnelID [16]byte `json:"tunnel_id"`
+	Reason   string   `json:"reason"`
+}
+
+type AppMessagePayload struct {
+	MessageID  [16]byte `json:"message_id"`
+	FromNodeID []byte   `json:"from_node_id"`
+	ToNodeID   []byte   `json:"to_node_id"`
+	TunnelID   [16]byte `json:"tunnel_id"`
+	Seq        uint64   `json:"seq"`
+	Ciphertext []byte   `json:"ciphertext"`
+	Nonce      []byte   `json:"nonce"`
+	SentAtMs   uint64   `json:"sent_at_ms"`
+}
+
+type AppAckPayload struct {
+	MessageID     [16]byte `json:"message_id"`
+	DeliveredAtMs uint64   `json:"delivered_at_ms"`
 }
 
 func decodeStrict(b []byte, v any) error {
@@ -168,6 +233,54 @@ func DecodeAKEResp(b []byte) (AKERespPayload, error) {
 
 func DecodeAKEFin(b []byte) (AKEFinPayload, error) {
 	var p AKEFinPayload
+	err := decodeStrict(b, &p)
+	return p, err
+}
+
+func DecodeTunnelBuild(b []byte) (TunnelBuildPayload, error) {
+	var p TunnelBuildPayload
+	err := decodeStrict(b, &p)
+	return p, err
+}
+
+func DecodeTunnelBuildOK(b []byte) (TunnelBuildOKPayload, error) {
+	var p TunnelBuildOKPayload
+	err := decodeStrict(b, &p)
+	return p, err
+}
+
+func DecodeTunnelBuildFail(b []byte) (TunnelBuildFailPayload, error) {
+	var p TunnelBuildFailPayload
+	err := decodeStrict(b, &p)
+	return p, err
+}
+
+func DecodeTunnelData(b []byte) (TunnelDataPayload, error) {
+	var p TunnelDataPayload
+	err := decodeStrict(b, &p)
+	return p, err
+}
+
+func DecodeTunnelAck(b []byte) (TunnelAckPayload, error) {
+	var p TunnelAckPayload
+	err := decodeStrict(b, &p)
+	return p, err
+}
+
+func DecodeTunnelClose(b []byte) (TunnelClosePayload, error) {
+	var p TunnelClosePayload
+	err := decodeStrict(b, &p)
+	return p, err
+}
+
+func DecodeAppMessage(b []byte) (AppMessagePayload, error) {
+	var p AppMessagePayload
+	err := decodeStrict(b, &p)
+	return p, err
+}
+
+func DecodeAppAck(b []byte) (AppAckPayload, error) {
+	var p AppAckPayload
 	err := decodeStrict(b, &p)
 	return p, err
 }

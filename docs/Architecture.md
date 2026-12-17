@@ -1,7 +1,7 @@
 # Архитектура seti-p2p
 
 **Документ:** описание архитектуры узла оверлейной P2P-сети и принятых
-инженерных решений на этапах 1–4 курсовой работы.
+инженерных решений на этапах 1–5 курсовой работы.
 
 ---
 
@@ -10,7 +10,7 @@
 ### 1.1. Что реализовано
 
 `seti-p2p` — узел децентрализованной оверлейной P2P-сети поверх TCP/IP.
-На этапах 1–4 реализованы:
+На этапах 1–5 реализованы:
 
 - TCP-сервер и клиент с собственным кадрированием;
 - строгая JSON-сериализация payload;
@@ -58,14 +58,30 @@
   `FIND_VALUE`) идут только через `SecureConn`; открытого обхода нет;
 - **этап 4:** DoS-таймаут на AKE — `SetDeadline` до `ServerHandshake`
   и `context.WithTimeout` в `RPCClient.Call`; `observeAsync` берёт
-  слот семафора до создания горутины.
+  слот семафора до создания горутины;
+- **доработки этапов 1–4 (E1-3, E2-6, E3-4, E3-6, E3-7, E3-8, E4-2):**
+  ограничение дедлайнов `RPCClient.Call` оставшимся временем `ctx`;
+  условие остановки lookup проверяет `len(respondedClosest) < k`;
+  добор кандидатов репликации из объединённого XOR-пула при отказе
+  хранителей; запрет замены записи с другим содержимым при равном
+  `sequence_number` и детерминированное разрешение конфликтов алиасов;
+  отдельное хранение собственных публикуемых записей `Node.ownRecords`
+  независимо от очистки кэша по TTL; закрепление `node_id` для
+  `bootstrap_peers` с проверкой в `AKE` и `PONG`;
+- **этап 5:** многохоповая туннельная ретрансляция (`internal/tunnel/`,
+  3 ретранслятора, `hops=4`), конечный автомат, сквозная E2E-защита
+  поверх `TunnelConn`, прикладные сообщения с дедупликацией и ACK,
+  выбор кандидатов `random`/`rating` с `selector-log.jsonl`, пул из 3
+  туннелей и автоматическое восстановление после отказа ретранслятора
+  (см. `docs/Tunnel protocol.md` и `docs/sprints/5.md`).
 
 ### 1.2. Что не реализовано (границы этапов)
 
-На этапах 1–4 **не реализованы**:
+На этапах 1–5 **не реализованы**:
 
-- туннельная ретрансляция и восстановление маршрута;
-- прикладные сервисы (сообщения, файлы);
+- передача файлов, ограниченный underlay и управляемая деградация
+  `tc/netem` (этап 7);
+- сводная статистическая обработка и графики (этап 8);
 - защита от Sybil/Eclipse за пределами ограниченности k-bucket;
 - глобальная согласованность записей (quorum, vector clock, anti-entropy);
 - NAT traversal.
@@ -103,44 +119,48 @@ seti-p2p/
 │   └── node/
 │       └── main.go           # точка входа: конфиг, запуск, bootstrap,
 │                             # seed self-lookup, publish-self,
-│                             # put-record, get-key, get-alias
+│                             # put-record, get-key, get-alias,
+│                             # send-message-to, require-e2e
 ├── docs/
 │   ├── Architecture.md       # этот документ
 │   ├── Protocol.md           # спецификация протокола
+│   ├── Tunnel protocol.md    # спецификация туннельного протокола (этап 5)
 │   ├── Node record.md        # формат подписанной адресной записи
-│   ├── Threat model.md       # модель угроз этапа 4
+│   ├── Threat model.md       # модель угроз (этапы 1–5)
 │   ├── Serialization comparison.md
 │   └── sprints/
 │       ├── 1.md
 │       ├── 2.md
 │       ├── 3.md
-│       └── 4.md
+│       ├── 4.md
+│       └── 5.md
 ├── internal/
 │   ├── config/               # парсинг конфигурации + env + Validate
+│   │                         # (включая tunnel_*, network_size, node_id pinning)
 │   ├── identity/             # Ed25519, NodeID, загрузка/сохранение ключей,
 │   │                         # сверка pub/priv при load
 │   ├── netutil/              # ValidateHostPort: IPv4/IPv6/hostname,
 │   │                         # нормализация адресов
-│   ├── protocol/             # кадр, типы, JSON-кодеки, альтернативные кодеки,
-│   │                         # AKE_* payload-схемы
+│   ├── protocol/             # кадр, типы (0x01–0x13, 0x7F), JSON-кодеки,
+│   │                         # AKE_*, TUNNEL_*, APP_* payload-схемы
 │   ├── routing/              # Contact, XOR, k-bucket, RoutingTable
 │   │                         # (sync.Mutex, TouchOrUpdate, addressChanged)
-│   ├── transport/            # TCP-соединения, RPC-клиент,
-│   │                         # WriteFrameWithDeadline
+│   ├── transport/            # TCP-соединения, RPC-клиент, remainingTimeout,
+│   │                         # WriteFrameWithDeadline, HopError
 │   ├── security/             # AKE: Ed25519 + X25519 + HKDF-SHA-256
 │   │                         # + AES-256-GCM, SecureConn, replay-cache
 │   ├── dht/                  # итеративный FIND_NODE lookup (lookup.go)
 │   │                         # итеративный FIND_VALUE (find_value.go)
-│   │                         # responded vs discovered, failed
-│   ├── store/                # NodeRecord (record.go)
+│   │                         # responded vs discovered, failed, len < k
+│   ├── store/                # NodeRecord (record.go, MaxRecordBytes, equal-seq)
 │   │                         # локальное хранилище (store.go)
 │   ├── node/                 # узел: сервер, PING/FIND_NODE/STORE/FIND_VALUE,
-│   │                         # bootstrap, observeAsync/Sync + lruCheckSem,
-│   │                         # Lookup, Put/Get/PutAlias/GetAlias, republish
-│   ├── tunnel/               # резерв под этап 5 (TUNNEL_*)
-│   ├── application/          # резерв под этап 5 (APP_*)
-│   ├── ui/                   # резерв под CLI/веб
-│   └── experiments/          # резерв под автоматизацию экспериментов
+│   │                         # TUNNEL_*/APP_* обработчики, bootstrap с pinning,
+│   │                         # observeAsync/Sync + lruCheckSem, Lookup,
+│   │                         # Put/Get/PutAlias/GetAlias, ownRecords, republish,
+│   │                         # BuildTunnel, EnsurePool, SendMessage
+│   └── tunnel/               # этап 5: route, fsm, manager, tunnel, tunnel_conn,
+│                             # e2e, dedup, profile, store, selector
 ├── scripts/
 │   ├── demo.sh                    # интерактивный запуск сети + lookup
 │   ├── lookup.sh                  # серия контрольных lookup + CSV
@@ -149,29 +169,35 @@ seti-p2p/
 │   ├── bootstrap_schemes.sh       # 4 схемы: конфиги, дампы, buckets.csv, summary.json
 │   ├── compare_bootstrap_schemes.sh # сводка в bootstrap-comparison.txt
 │   ├── store_experiment.sh        # эксперимент STORE / FIND_VALUE + отказ хранителя
-│   └── security_experiment.sh     # pcap без открытого payload
+│   ├── security_experiment.sh     # pcap без открытого payload (этап 4)
+│   └── tunnel_experiment.sh       # recovery, pool, rating, pcap (этап 5)
 ├── results/
 │   ├── 1/                   # serialization-sizes.txt, serialization-bench.txt
 │   ├── 2/                   # <scheme>-lookups.*, bootstrap-schemes/
 │   ├── 3/                   # <scheme>-store.csv, <scheme>-store.txt
-│   └── 4/                   # secure.pcap, payload.bin|payload.txt, tcpdump.err
+│   ├── 4/                   # secure.pcap, payload.bin|payload.txt, tcpdump.err
+│   └── 5/                   # tunnel-recovery.*, tunnel-pool.*, rating-*.jsonl,
+│                            # selector-log.jsonl, tunnel-relay.pcap, tunnel-pcap.*
 └── tests/
     ├── unit/                 # кадр, config, identity, bucket, payload,
-    │                         # negative, pong_validation, routing,
-    │                         # store, store_record, netutil,
+    │                         # negative, negative_post_ake, rpc_timeout,
+    │                         # pong_validation, routing, store, store_record,
+    │                         # store_stage3_fixes, netutil,
     │                         # find_value_validation, ake, secure_conn,
-    │                         # security_helpers
+    │                         # security_helpers, tunnel_* (7 файлов)
     └── integration/          # e2e, negative_sender, lookup_stop,
                               # observe, observe_async, address_update,
                               # STORE/FIND_VALUE, dht_ops, alias, republish,
-                              # security, security_negative, helpers
+                              # security, security_negative, bootstrap_pinning,
+                              # tunnel, tunnel_e2e, app_message, tunnel_recovery,
+                              # tunnel_selector_log, tunnel_pool, helpers
 ```
 
-Каталоги `tunnel/`, `application/`, `ui/`, `experiments/`
-на этапах 1–4 зарезервированы. Каталог `security/` с этапа 4 содержит
-рабочую реализацию. Тест `TestSessionCounterExhausted` живёт в
-`internal/security/session_test.go` (`package security`) и имеет
-прямой доступ к приватным полям `Session`.
+Каталоги `security/` (с этапа 4) и `tunnel/` (с этапа 5) содержат рабочую
+реализацию; прикладная отправка сообщений (`SendMessage`, `SendMessageVia`,
+`MessageHistory`) размещена в `internal/node/app.go`. Тест
+`TestSessionCounterExhausted` живёт в `internal/security/session_test.go`
+(`package security`) и имеет прямой доступ к приватным полям `Session`.
 
 Конфигурации для экспериментов генерируются скриптами `demo.sh`,
 `lookup.sh`, `bootstrap_schemes.sh`, `store_experiment.sh`
@@ -997,9 +1023,9 @@ seed-узел (`node-02..node-04`). Это одновременно отказ s
 
 ### 10.1. Loopback
 
-На этапах 1–4 используется loopback-развёртывание: все узлы слушают
-`127.0.0.1` на разных портах (`9101 … 91NN`). Это позволяет
-воспроизводить эксперименты без Docker.
+На этапах 1–5 используется loopback-развёртывание: все узлы слушают
+`127.0.0.1` на разных портах (`9101 … 91NN`, в туннельных сценариях
+`27201+` / `28101+`). Это позволяет воспроизводить эксперименты без Docker.
 
 Преимущества:
 
@@ -1015,9 +1041,9 @@ seed-узел (`node-02..node-04`). Это одновременно отказ s
 ### 10.2. Docker Compose (задел на будущее)
 
 В проекте присутствуют `Dockerfile` и `docker-compose.yml`. На этапах
-1–4 они не используются в обязательном сценарии, но готовы для
-развёртывания на этапе 5+ и для сценариев с ограниченной
-IP-достижимостью (несколько Docker-сетей, `nftables`).
+1–5 они не используются в обязательном сценарии и подготавливаются к
+масштабированию на этапе 6 и сценариям с ограниченной IP-достижимостью
+на этапе 7 (несколько Docker-сетей, `nftables`).
 
 ### 10.3. Конфигурация и валидация
 
@@ -1073,20 +1099,20 @@ hostname). Затем `Config.Validate()` проверяет диапазоны
 
 ## 11. Ограничения и риски
 
-### 11.1. Известные ограничения этапов 1–4
+### 11.1. Известные ограничения этапов 1–5
 
 | Ограничение | Причина | Влияние на интерпретацию |
 |---|---|---|
 | Нет глобальной согласованности | Осознанное ограничение модели (ТЗ §11.1) | Конкурирующие `Put` могут дать разные версии на разных хранителях |
-| Нет anti-entropy | Не входит в этапы 1–4 | Если `Put` не дошёл до хранителя, он не «догонит» |
-| Нет защиты от Sybil | За пределами этапов 1–4 | DHT не защищена от массового заполнения bucket |
-| Нет NAT traversal | Не входит в этапы 1–4 | Работает только в loopback/LAN |
-| Нет туннелей | Этап 5 | Прикладные данные не передаются |
+| Нет anti-entropy | Не входит в этапы 1–5 | Если `Put` не дошёл до хранителя, он не «догонит» |
+| Нет защиты от Sybil/Eclipse | Планируется как расширение этапа 7 | DHT не защищена от массового заполнения bucket |
+| Нет NAT traversal | Не входит в этапы 1–5 | Работает только в loopback/LAN |
+| Нет передачи файлов и `tc/netem` | Этап 7 | На этапе 5 реализованы текстовые прикладные сообщения через E2E-туннель |
 | `multi-seed` при `KILL_REPLICA=1` | Жертвой может стать seed-узел (`node-02..node-04`) | Цепочка seed-ов рвётся; victim 15/25 (60%) — ограничение модели, не дефект `FIND_VALUE` |
 | `AKE_INIT`/`AKE_RESP` открыты | Публичные поля по модели угроз | Наблюдатель видит `NodeID`, DER SPKI, X25519 pubkey, nonce, `session_id` |
 | Компрометация identity-ключа | Вне модели | Выдача себя за узел в будущих сессиях; прошлые сессии защищены эфемерными X25519 |
 
-**IPv6 поддерживается на этапах 1–4.** Адреса в `NodeRecord.Addresses`,
+**IPv6 поддерживается на этапах 1–5.** Адреса в `NodeRecord.Addresses`,
 `ContactWire.Host` и `bootstrap_peers` — `host:port`, где `host` —
 IPv4-литерал, IPv6-литерал **в квадратных скобках** (`[::1]:9101`)
 или RFC 1123 hostname. Нормализация через `netutil.ValidateHostPort`:
@@ -1229,7 +1255,7 @@ IPv4 → `net.IP.To4().String()`, IPv6 → каноническая форма R
 
 ---
 
-## 13. Соответствие требованиям ТЗ этапов 1–4
+## 13. Соответствие требованиям ТЗ этапов 1–5
 
 | Требование ТЗ | Где отражено |
 |---|---|
@@ -1275,25 +1301,17 @@ IPv4 → `net.IP.To4().String()`, IPv6 → каноническая форма R
 | pcap без открытого payload | §10.5, `docs/sprints/4.md` |
 | Модель угроз | `docs/Threat model.md` |
 | Ограничения модели | §11, `docs/Threat model.md` |
-| Расширяемость под TUNNEL/APP | §2, §14 |
+| Туннельная модель, FSM, 3 ретранслятора, E2E, пул, восстановление | `docs/Tunnel protocol.md`, `docs/sprints/5.md` |
 
 ---
 
-## 14. Что дальше: задел на этап 5
+## 14. Что дальше: задел на этапы 6–8
 
-Архитектура готова к развитию:
+Базовая система (транспорт, DHT, хранение, AKE/AEAD, многохоповый туннель с E2E, пулом и восстановлением) завершена. Далее:
 
-- **Этап 5 (туннели).** Добавляется `internal/tunnel` с новыми типами
-  `TUNNEL_BUILD`, `TUNNEL_BUILD_OK`, `TUNNEL_BUILD_FAIL`,
-  `TUNNEL_DATA`, `TUNNEL_ACK`, `TUNNEL_CLOSE` (коды `0x0C–0x11` в
-  `frame.go`). Заголовок кадра версии 1 уже содержит поле `flags`,
-  которое пригодится для признаков фрагментации. `FIND_VALUE` уже
-  умеет находить запись через DHT, что нужно для построения
-  маршрута. `SecureConn` даёт end-to-end защиту между отправителем
-  и получателем поверх байтового туннеля.
-- **Прикладной слой.** `internal/application` получает `APP_MESSAGE`
-  и `APP_FILE_CHUNK`; end-to-end шифрование укладывается поверх
-  туннеля без изменения базового протокола.
+- **Этап 6 (масштабирование).** Автоматизированный стенд `N = 20–21, K = 4` с `Dockerfile`/`docker-compose.yml`, сравнение 4 bootstrap-схем, проверка всех 6 критериев невырожденности, серии lookup и автоматические инъекции отказов (хранитель, кандидат lookup, активный ретранслятор).
+- **Этап 7 (расширения).** Передача файлов с SHA-256 (`APP_FILE_*`), ограниченный underlay (Docker-сети/`nftables`), управляемая деградация `tc/netem`, сравнительный анализ профилирования ретрансляторов и контрмеры Sybil/Eclipse.
+- **Этап 8 (эксперимент).** Сводные серии, `manifest.json`, статистическая обработка и графики.
 
 Ни одно из этих расширений не требует переписывания модулей,
-реализованных на этапах 1–4.
+реализованных на этапах 1–5.

@@ -22,6 +22,8 @@ const (
 
 	MaxAliasLen = 64
 
+	MaxRecordBytes = 4096
+
 	MaxClockSkewSec = 60
 )
 
@@ -32,6 +34,7 @@ var (
 	ErrRecordBadSig      = errors.New("record bad signature")
 	ErrRecordBadNodeID   = errors.New("record node_id mismatch")
 	ErrRecordTooManyAddr = errors.New("record too many addresses")
+	ErrRecordTooLarge    = errors.New("record too large")
 )
 
 type NodeRecord struct {
@@ -157,6 +160,9 @@ func (r *NodeRecord) Validate(now time.Time, prev *NodeRecord) error {
 	if err := r.Verify(); err != nil {
 		return err
 	}
+	if len(r.CanonicalBytes()) > MaxRecordBytes {
+		return fmt.Errorf("%w: %d > %d", ErrRecordTooLarge, len(r.CanonicalBytes()), MaxRecordBytes)
+	}
 
 	if len(r.Addresses) == 0 {
 		return fmt.Errorf("%w: no addresses", ErrRecordInvalid)
@@ -191,10 +197,24 @@ func (r *NodeRecord) Validate(now time.Time, prev *NodeRecord) error {
 		return fmt.Errorf("%w: expires_at <= issued_at", ErrRecordInvalid)
 	}
 
-	if prev != nil && r.SequenceNumber < prev.SequenceNumber {
-		return fmt.Errorf("%w: seq=%d < prev=%d", ErrRecordRollback, r.SequenceNumber, prev.SequenceNumber)
+	if prev != nil {
+		if r.SequenceNumber < prev.SequenceNumber {
+			return fmt.Errorf("%w: seq=%d < prev=%d", ErrRecordRollback, r.SequenceNumber, prev.SequenceNumber)
+		}
+		if r.SequenceNumber == prev.SequenceNumber && !r.equalContent(prev) {
+			return fmt.Errorf("%w: seq=%d equal with different content", ErrRecordRollback, r.SequenceNumber)
+		}
 	}
 	return nil
+}
+
+func (r *NodeRecord) equalContent(other *NodeRecord) bool {
+	if r == nil || other == nil {
+		return false
+	}
+	b1 := r.CanonicalBytes()
+	b2 := other.CanonicalBytes()
+	return bytesEqual(b1, b2) && bytesEqual(r.Signature, other.Signature)
 }
 
 func validateAddress(a string) error {

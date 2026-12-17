@@ -31,6 +31,15 @@ func main() {
 		getKeyHex    = flag.String("get-key", "", "hex DHT key to fetch via FIND_VALUE after bootstrap")
 		publishSelf  = flag.Bool("publish-self", false, "build a signed NodeRecord for this node and publish it via DHT")
 		getAlias     = flag.String("get-alias", "", "alias to fetch via FIND_VALUE after bootstrap")
+
+		buildTunnelTo = flag.String("build-tunnel", "", "hex NodeID to build a tunnel to after bootstrap")
+		sendMessageTo = flag.String("send-message-to", "", "hex NodeID to send one APP_MESSAGE to")
+		messageText   = flag.String("message-text", "", "message body when -send-message-to is set")
+		sendViaTunnel = flag.String("send-via-tunnel", "", "hex tunnel_id to send one payload through")
+		messageHex    = flag.String("message-hex", "", "hex payload for -send-via-tunnel")
+		tunnelStats   = flag.String("tunnel-stats", "", "path to write tunnel snapshots as JSON")
+		requireE2E    = flag.Bool("require-e2e", false, "fail if end-to-end session is not established")
+		tunnelExper   = flag.Bool("tunnel-experiment", false, "enable experiment-mode logging to results/5")
 	)
 	flag.Parse()
 
@@ -154,8 +163,6 @@ func main() {
 		if err != nil || len(key) != 32 {
 			log.Printf("get-key: invalid hex key %q", *getKeyHex)
 		} else if nd.TableSize() == 0 {
-			// Явная диагностика: искать негде, потому что bootstrap
-			// не удался и таблица маршрутизации пуста.
 			log.Printf("get-key: not found (empty routing table)")
 		} else {
 			rec, ok, err := nd.Get(ctx, key)
@@ -180,6 +187,79 @@ func main() {
 				rec.NodeID[:4], rec.SequenceNumber, rec.Addresses)
 		}
 	}
+
+	if *buildTunnelTo != "" {
+		target, err := hex.DecodeString(*buildTunnelTo)
+		if err != nil || len(target) != 32 {
+			log.Printf("build-tunnel: invalid hex NodeID")
+		} else if res, err := nd.Lookup(ctx, target); err != nil {
+			log.Printf("build-tunnel: lookup: %v", err)
+		} else if len(res.Closest) == 0 {
+			log.Printf("build-tunnel: no candidates")
+		} else {
+			dest := res.Closest[0]
+			t, slog, err := nd.BuildTunnel(ctx, dest, cfg.TunnelRelayRatingEnabled, *requireE2E)
+			if err != nil {
+				log.Printf("build-tunnel: %v", err)
+			} else {
+				log.Printf("build-tunnel: id=%x hops=%d mode=%s accepted=%d rejected=%d",
+					t.ID, len(t.Route.Path), slog.Mode, len(slog.Accepted), len(slog.Rejected))
+			}
+		}
+	}
+
+	if *sendMessageTo != "" && *messageText != "" {
+		target, err := hex.DecodeString(*sendMessageTo)
+		if err != nil || len(target) != 32 {
+			log.Printf("send-message-to: invalid hex NodeID")
+		} else if res, err := nd.Lookup(ctx, target); err != nil {
+			log.Printf("send-message-to: lookup: %v", err)
+		} else if len(res.Closest) == 0 {
+			log.Printf("send-message-to: no candidates")
+		} else {
+			dest := res.Closest[0]
+			rec, err := nd.SendMessage(ctx, dest, *messageText, *requireE2E)
+			if err != nil {
+				log.Printf("send-message-to: %v", err)
+			} else {
+				log.Printf("send-message-to: message_id=%x tunnel=%x status=%s direct_fallback=%v",
+					rec.MessageID[:4], rec.TunnelID[:4], rec.Status, rec.DirectFallback)
+			}
+		}
+	}
+
+	if *sendViaTunnel != "" {
+		tidRaw, err := hex.DecodeString(*sendViaTunnel)
+		if err != nil || len(tidRaw) != 16 {
+			log.Printf("send-via-tunnel: invalid hex tunnel_id")
+		} else {
+			body, err := hex.DecodeString(*messageHex)
+			if err != nil {
+				log.Printf("send-via-tunnel: invalid payload hex")
+			} else {
+				var tid [16]byte
+				copy(tid[:], tidRaw)
+				if err := nd.SendViaTunnel(ctx, tid, body); err != nil {
+					log.Printf("send-via-tunnel: %v", err)
+				} else {
+					log.Printf("send-via-tunnel: sent %d bytes via %x", len(body), tid[:4])
+				}
+			}
+		}
+	}
+
+	if *tunnelStats != "" {
+		snaps := nd.TunnelSnapshots()
+		b, err := json.MarshalIndent(snaps, "", "  ")
+		if err != nil {
+			log.Printf("tunnel-stats: marshal: %v", err)
+		} else if err := os.WriteFile(*tunnelStats, b, 0o644); err != nil {
+			log.Printf("tunnel-stats: write: %v", err)
+		} else {
+			log.Printf("tunnel-stats: wrote %d tunnels to %s", len(snaps), *tunnelStats)
+		}
+	}
+	_ = tunnelExper
 
 	go watchLookupTrigger(ctx, nd, cfg.StateDir)
 

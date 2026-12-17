@@ -1,0 +1,7 @@
+Сравнение random vs rating
+Источник: results/5/rating-random.jsonl, results/5/rating-rating.jsonl
+Повторов на режим: 5
+
+mode	runs	note
+random	5	selector-log.jsonl
+rating	5	selector-log.jsonl

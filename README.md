@@ -2,18 +2,22 @@
 
 Узел децентрализованной оверлейной P2P-сети поверх TCP/IP с
 криптографической идентичностью, таблицей маршрутизации Kademlia,
-итеративным поиском узлов, подписанными записями DHT и защищённым
-каналом (AKE + AES-256-GCM).
+итеративным поиском узлов, подписанными записями DHT, защищённым
+каналом (AKE + AES-256-GCM) и многохоповой туннельной ретрансляцией
+с E2E-защитой.
 
 **Курсовая работа:** «Защищённая оверлейная сеть передачи данных на
 основе пиринговых протоколов».
-**Текущий статус:** этапы 1–4 завершены (транспорт, кадрирование,
+**Текущий статус:** этапы 1–5 завершены (транспорт, кадрирование,
 идентичность, Kademlia DHT, bootstrap, `PING`, `FIND_NODE`, `STORE`,
 `FIND_VALUE`, подписанные `NodeRecord`, репликация `R = 3`, TTL,
 переопубликование, псевдонимы, собственный AKE, `SecureConn`,
-replay-защита).
+replay-защита, туннельная ретрансляция через 3 ретранслятора,
+сквозная E2E-защита, прикладные сообщения, выбор кандидатов с
+журналированием, пул туннелей и автоматическое восстановление).
 **Уровень:** продвинутый (`N = 20`, `K = 4`, `R = 3`, четыре
-bootstrap-схемы, собственный AKE на Ed25519/X25519/HKDF-SHA-256/AES-256-GCM).
+bootstrap-схемы, собственный AKE на Ed25519/X25519/HKDF-SHA-256/AES-256-GCM,
+туннель из 3 ретрансляторов + пул из 3 туннелей).
 
 ---
 
@@ -46,7 +50,7 @@ bootstrap-схемы, собственный AKE на Ed25519/X25519/HKDF-SHA-25
 - Серия контрольных lookup и сбор метрик в CSV.
 - Сравнение форматов сериализации JSON / MessagePack / CBOR.
 - Сохранение артефактов по этапам: `results/1/`, `results/2/`, `results/3/`,
-  `results/4/`.
+  `results/4/`, `results/5/`.
 
 ### Этап 3
 
@@ -100,10 +104,40 @@ bootstrap-схемы, собственный AKE на Ed25519/X25519/HKDF-SHA-25
   не виден в захвате и в логах.
 - Модель угроз — `docs/Threat model.md`.
 
-### Что НЕ реализовано (границы этапов 1–4)
+### Этап 5
 
-- Туннельная ретрансляция (этап 5).
-- Прикладные сообщения и передача файлов (этап 5).
+- Модель маршрута `Route` (`internal/tunnel/route.go`) с валидацией
+  длины (`minRelays = 3`, `max_hops = 5`), отсутствия петель,
+  инициатора в `Path`, получателя на хвосте и TTL.
+- Конечный автомат туннеля (`internal/tunnel/fsm.go`):
+  `BUILDING`, `ACTIVE`, `DEGRADED`, `CLOSING`, `DEAD`.
+- Типы кадров `0x0C`–`0x13` (`TUNNEL_BUILD`, `TUNNEL_BUILD_OK`,
+  `TUNNEL_BUILD_FAIL`, `TUNNEL_DATA`, `TUNNEL_ACK`, `TUNNEL_CLOSE`,
+  `APP_MESSAGE`, `APP_ACK`) в кадре версии 1; `ERROR` расширен
+  опциональным `failed_node_id`.
+- Реальная пошаговая ретрансляция по цепочке из 3 ретрансляторов
+  (`hops = 4`) без прямого fallback (`DirectFallback = false`).
+- Сквозная E2E-защита поверх `TunnelConn` (`internal/tunnel/e2e.go`,
+  `tunnel_conn.go`): отдельный `AKE` между инициатором и получателем с
+  раздельными ключами направлений; ретранслятор не видит открытого
+  прикладного текста (подтверждено `results/5/tunnel-relay.pcap`).
+- Прикладные сообщения (`internal/node/app.go`, `internal/tunnel/dedup.go`):
+  `message_id`, подтверждение `AppAckPayload`, дедупликация и локальная
+  история `MessageHistory()`.
+- Восстановление после отказа ретранслятора (`HopError` с `FailedNodeID`,
+  переход в `DEGRADED`, автоматическое переключение на резервный туннель
+  из пула или перестроение с исключением отказавшего узла).
+- Выбор ретрансляторов (`random` и `rating`) с журналированием принятых
+  и отклонённых кандидатов в `results/5/selector-log.jsonl`.
+- Пул из 3 активных/резервных туннелей (`EnsurePool`, `ActiveFromPool`,
+  `StandbyFromPool`).
+- Скрипт экспериментов `scripts/tunnel_experiment.sh` (`all`, `recovery`,
+  `pool`, `rating`, `pcap`) и спецификация `docs/Tunnel protocol.md`.
+
+### Что НЕ реализовано (границы этапов 1–5)
+
+- Передача файлов, ограниченный underlay и `tc/netem` (этап 7).
+- Сводный статистический эксперимент и графики (этап 8).
 - Защита от Sybil/Eclipse за пределами ограниченности k-bucket.
 - Глобальная согласованность записей (quorum, vector clock, anti-entropy).
 - NAT traversal.
@@ -356,6 +390,23 @@ sudo setcap cap_net_raw,cap_net_admin+eip $(which tcpdump)   # однократ�
 `AKE_INIT`/`AKE_RESP` содержат публичные поля и допустимы в pcap;
 прикладной payload после `AKEFIN` зашифрован AES-256-GCM.
 
+### 5.8. Туннельные эксперименты (этап 5)
+
+```bash
+./scripts/tunnel_experiment.sh all        # recovery + pool + rating
+./scripts/tunnel_experiment.sh recovery   # 30 прогонов отказа ретранслятора
+./scripts/tunnel_experiment.sh pool       # 30 прогонов переключения пула
+./scripts/tunnel_experiment.sh rating     # 5+5 прогонов random vs rating
+./scripts/tunnel_experiment.sh pcap       # 21 узел + захват pcap (нужен tcpdump)
+```
+
+Артефакты сохраняются в `results/5/`:
+- `tunnel-recovery.csv`, `tunnel-recovery.txt`;
+- `tunnel-pool.csv`, `tunnel-pool.txt`;
+- `rating-random.jsonl`, `rating-rating.jsonl`, `selector-log.jsonl`,
+  `rating-comparison.txt`;
+- `tunnel-relay.pcap`, `tunnel-pcap.txt`, `tunnel-pcap-init.log`.
+
 ---
 
 ## 6. Конфигурация
@@ -389,7 +440,7 @@ sudo setcap cap_net_raw,cap_net_admin+eip $(which tcpdump)   # однократ�
 |---|---|
 | `state_dir` | Каталог состояния узла (ключи, логи, маркеры, `dht-store.json`) |
 | `listen_host`, `listen_port` | Адрес TCP-сервера |
-| `bootstrap_peers` | Начальные контакты; пустой список — только для seed |
+| `bootstrap_peers` | Начальные контакты (`host`, `port`, опционально закреплённый `node_id` из 64 hex-символов для проверки в AKE, E4-2); пустой список — только для seed |
 | `k_bucket_size` | Ёмкость одного k-bucket |
 | `alpha` | Параллелизм итеративного lookup |
 | `connect_timeout_ms` | Таймаут TCP-соединения и AKE |
@@ -402,6 +453,16 @@ sudo setcap cap_net_raw,cap_net_admin+eip $(which tcpdump)   # однократ�
 | `security_enabled` | Защищённый канал; `false` отклоняется `Validate` |
 | `security_aead` | AEAD; только `"aes-gcm"` |
 | `security_session_replay_lru` | Размер bounded LRU `session_id`, ≥ 1 |
+| `tunnel_min_relays` | Минимальное число ретрансляторов в туннеле (по умолчанию `3`) |
+| `tunnel_max_hops` | Максимальное число хопов маршрута (по умолчанию `5`) |
+| `tunnel_ttl_seconds` | Время жизни туннеля в секундах (по умолчанию `120`) |
+| `tunnel_ack_timeout_ms` | Таймаут подтверждения туннельного кадра (по умолчанию `3000`) |
+| `tunnel_relay_rating_enabled` | Выбор ретрансляторов по рейтингу вместо случайного (`false`) |
+| `tunnel_subnet_diversity` | Ограничение на совпадение подсетей ретрансляторов (`false`) |
+| `tunnel_pool_size` | Размер пула активных/резервных туннелей (по умолчанию `3`) |
+| `tunnel_degrade_threshold` | Порог отказов для деградации туннеля (по умолчанию `2`) |
+| `results_dir` | Каталог сохранения артефактов экспериментов (`"results"`) |
+| `tunnel_experiment` | Включает запись `selector-log.jsonl` (`false`) |
 
 Готовые конфиги для экспериментов генерируются автоматически
 скриптами `scripts/demo.sh`, `scripts/lookup.sh`,
@@ -415,6 +476,8 @@ export SETI_STATE_DIR=./state/node-01
 export SETI_LISTEN_HOST=127.0.0.1
 export SETI_LISTEN_PORT=9101
 export SETI_BOOTSTRAP_PEERS=127.0.0.1:9101,127.0.0.1:9102
+# или с закреплением NodeID (E4-2):
+# export SETI_BOOTSTRAP_PEERS=<64-hex-node-id>@127.0.0.1:9101
 export SETI_K_BUCKET_SIZE=4
 export SETI_ALPHA=3
 export SETI_TTL_SECONDS=180
@@ -457,6 +520,9 @@ export SETI_SECURITY_SESSION_REPLAY_LRU=1024
 | `-put-record` | Hex-encoded JSON `NodeRecord` для публикации |
 | `-get-key` | Hex DHT-ключ для `FIND_VALUE` |
 | `-get-alias` | Псевдоним для `GetAlias` |
+| `-send-message-to` | Hex `NodeID` получателя для отправки сообщения через туннель |
+| `-message-text` | Текст прикладного сообщения |
+| `-require-e2e` | Требовать сквозную E2E-сессию поверх туннеля |
 
 Пример:
 
@@ -498,6 +564,7 @@ seti-p2p/
 ├── docs/
 │   ├── Architecture.md
 │   ├── Protocol.md
+│   ├── Tunnel protocol.md
 │   ├── Node record.md
 │   ├── Threat model.md
 │   ├── Serialization comparison.md
@@ -505,7 +572,8 @@ seti-p2p/
 │       ├── 1.md
 │       ├── 2.md
 │       ├── 3.md
-│       └── 4.md
+│       ├── 4.md
+│       └── 5.md
 ├── internal/
 │   ├── config/
 │   ├── identity/
@@ -517,10 +585,7 @@ seti-p2p/
 │   ├── dht/
 │   ├── store/
 │   ├── node/
-│   ├── tunnel/            (резерв, этап 5)
-│   ├── application/       (резерв, этап 5)
-│   ├── ui/                (резерв)
-│   └── experiments/       (резерв)
+│   └── tunnel/
 ├── scripts/
 │   ├── demo.sh
 │   ├── lookup.sh
@@ -529,7 +594,8 @@ seti-p2p/
 │   ├── bootstrap_schemes.sh
 │   ├── compare_bootstrap_schemes.sh
 │   ├── store_experiment.sh
-│   └── security_experiment.sh
+│   ├── security_experiment.sh
+│   └── tunnel_experiment.sh
 ├── results/
 │   ├── 1/
 │   │   ├── serialization-bench.txt
@@ -558,11 +624,23 @@ seti-p2p/
 │   │   ├── ring-store.txt
 │   │   ├── tree-store.txt
 │   │   └── multi-seed-store.txt
-│   └── 4/
-│       ├── secure.pcap
-│       ├── payload.bin   (при наличии tshark)
-│       ├── payload.txt   (fallback)
-│       └── tcpdump.err
+│   ├── 4/
+│   │   ├── secure.pcap
+│   │   ├── payload.bin   (при наличии tshark)
+│   │   ├── payload.txt   (fallback)
+│   │   └── tcpdump.err
+│   └── 5/
+│       ├── selector-log.jsonl
+│       ├── rating-random.jsonl
+│       ├── rating-rating.jsonl
+│       ├── rating-comparison.txt
+│       ├── tunnel-recovery.csv
+│       ├── tunnel-recovery.txt
+│       ├── tunnel-pool.csv
+│       ├── tunnel-pool.txt
+│       ├── tunnel-relay.pcap
+│       ├── tunnel-pcap.txt
+│       └── tunnel-pcap-init.log
 ├── tests/
 │   ├── unit/
 │   │   ├── ake_test.go
@@ -652,7 +730,19 @@ go test ./internal/security/... -v
   `TestSecureConnDeliversMismatchedRequestID`,
   `TestServerHandshakeTimeout`;
 - **внутренний тест `internal/security`:** `TestSessionCounterExhausted`
-  (прямой доступ к приватным полям `Session`, `package security`).
+  (прямой доступ к приватным полям `Session`, `package security`);
+- **туннель (этап 5):** `tunnel_route_test.go`, `tunnel_fsm_test.go`,
+  `tunnel_messages_test.go`, `tunnel_profile_test.go`,
+  `tunnel_selector_test.go`, `tunnel_selector_log_test.go`,
+  `tunnel_dedup_test.go`;
+- **доработки этапов 1–4:** `rpc_timeout_test.go`
+  (`TestRPCCallRespectsShortContextDeadline`),
+  `negative_post_ake_test.go` (`TestServerSurvivesPostAKEUnknownType`,
+  `TestServerSurvivesPostAKEBadPayload`,
+  `TestServerSurvivesSingleConnOverload`),
+  `TestNodeIDTestVector` (`identity_test.go`),
+  `store_stage3_fixes_test.go` (`TestStoreEqualSeqDifferentContentRejected`,
+  `TestAliasConflictTwoOwners`, `TestValidateRejectsOversizedRecord`).
 
 ### Integration-тесты
 
@@ -688,7 +778,11 @@ go test ./tests/integration/... -v
 - **security (этап 4):** `TestSecureDHTRegression`,
   `TestSecurityNegative_DHTRecordRollback`,
   `TestSecurityNegative_ExpiredRecord`,
-  `TestSecurityNegative_RecordTampered`.
+  `TestSecurityNegative_RecordTampered`,
+  `TestBootstrapPinnedNodeID` (`bootstrap_pinning_test.go`);
+- **туннель (этап 5):** `TestTunnelBuildAndSend`,
+  `TestTunnelE2EHandshake`, `TestSendMessageE2E`,
+  `TestTunnelRecovery`, `TestSelectorLogWritten`, `TestTunnelPool`.
 
 ### Бенчмарки
 
@@ -725,9 +819,13 @@ go test ./... -count=1
   отказ ретранслятора, DoS на AKE; явные ограничения.
 - **`docs/Serialization comparison.md`** — сравнение JSON, MessagePack,
   CBOR с числами по размеру, скорости и аллокациям.
+- **`docs/Tunnel protocol.md`** — спецификация туннельного протокола
+  (кадры `0x0C`–`0x13`, `Route`, FSM, E2E поверх `TunnelConn`, выбор
+  ретрансляторов, пул и восстановление).
 - **`docs/sprints/1.md`**, **`docs/sprints/2.md`**,
-  **`docs/sprints/3.md`**, **`docs/sprints/4.md`** — отчёты по этапам
-  с таблицами «требование → где реализовано».
+  **`docs/sprints/3.md`**, **`docs/sprints/4.md`**,
+  **`docs/sprints/5.md`** — отчёты по этапам с таблицами
+  «требование → где реализовано».
 
 ---
 
@@ -873,7 +971,21 @@ NODES=5 K=3 SCHEME=star RUNS=3 KILL_REPLICA=0 ./scripts/store_experiment.sh
 
 ---
 
-## 15. Ограничения
+## 15. Результаты этапа 5
+
+| Сценарий | Результат | Артефакты |
+|---|---|---|
+| Восстановление после отказа ретранслятора (E5-6) | `30/30 delivered`, `30/30 recovered`, `rtt_ms`: 8–10 мс | `results/5/tunnel-recovery.csv`, `tunnel-recovery.txt` |
+| Пул туннелей и переключение без прямого fallback (E5-8) | `30/30 delivered`, `30/30 switched`, `rtt_ms`: 3–10 мс | `results/5/tunnel-pool.csv`, `tunnel-pool.txt` |
+| Выбор кандидатов `random` vs `rating` (E5-7) | `random: 5`, `rating: 5` (10 записей в `selector-log.jsonl`) | `results/5/rating-random.jsonl`, `rating-rating.jsonl`, `selector-log.jsonl`, `rating-comparison.txt` |
+| Захват pcap на 21-узловом стенде (E5-4) | `PASS: no plaintext application payload in pcap` (136 пакетов, 23 147 байт) | `results/5/tunnel-relay.pcap`, `tunnel-pcap.txt`, `tunnel-pcap-init.log` |
+
+Все тесты (`go test ./... -count=1`) зелёные: `internal/protocol`,
+`internal/security`, `tests/unit`, `tests/integration`.
+
+---
+
+## 16. Ограничения
 
 - **Loopback-развёртывание.** Нулевые задержки, отсутствие реальных
   сетевых эффектов. Метрики времени (1 мс) не переносятся на реальные
@@ -908,14 +1020,16 @@ NODES=5 K=3 SCHEME=star RUNS=3 KILL_REPLICA=0 ./scripts/store_experiment.sh
 
 ---
 
-## 16. Дальнейшие этапы
+## 17. Дальнейшие этапы
 
-- **Этап 5.** Туннельная ретрансляция (`TUNNEL_BUILD`, `TUNNEL_DATA`,
-  `TUNNEL_ACK`, `TUNNEL_CLOSE`), восстановление после отказа,
-  прикладные сообщения и передача файлов. `SecureConn` даёт
-  end-to-end защиту между отправителем и получателем поверх байтового
-  туннеля; `FIND_VALUE` даёт поиск записи для построения маршрута;
-  заголовок кадра версии 1 уже содержит поле `flags`.
+- **Этап 6.** Масштабирование и автоматизация стенда выбранного
+  масштаба (`N = 20–21`, `K = 4`), четыре bootstrap-схемы, серии
+  lookup и сценарии отказов.
+- **Этап 7.** Расширение: передача файлов с SHA-256, ограниченный
+  underlay, управляемая деградация `tc/netem`, сравнение профиля
+  ретрансляторов, исследовательская защита от Sybil/Eclipse.
+- **Этапы 8–10.** Сводный эксперимент с `manifest.json` и графиками,
+  финальная документация/CI и защита.
 
 Архитектура готова к этим расширениям без переписывания базовых
 модулей.

@@ -1,9 +1,12 @@
 package unit
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/x509"
+	"encoding/hex"
 	"encoding/pem"
 	"os"
 	"path/filepath"
@@ -53,6 +56,30 @@ func TestNodeIDMismatch(t *testing.T) {
 	na, _ := identity.NodeIDFromPublicKey(a.Pub)
 	if err := identity.VerifyNodeID(na, b.Pub); err == nil {
 		t.Fatal("expected mismatch error")
+	}
+}
+
+func TestNodeIDTestVector(t *testing.T) {
+	seed := bytes.Repeat([]byte{0x42}, ed25519.SeedSize)
+	priv := ed25519.NewKeyFromSeed(seed)
+	pub := priv.Public().(ed25519.PublicKey)
+
+	der, err := identity.CanonicalPublicKey(pub)
+	if err != nil {
+		t.Fatalf("CanonicalPublicKey: %v", err)
+	}
+	nid, err := identity.NodeIDFromPublicKey(pub)
+	if err != nil {
+		t.Fatalf("NodeIDFromPublicKey: %v", err)
+	}
+
+	wantSum := sha256.Sum256(der)
+	if !bytes.Equal(nid, wantSum[:]) {
+		t.Fatalf("NodeID != SHA-256(DER SPKI): got %x want %x", nid, wantSum)
+	}
+	const wantHex = "9a82517f9af19416d98fdbcf193726b3a95c0b6fec1d51884bf3e1b739ba2ef4"
+	if gotHex := hex.EncodeToString(nid); gotHex != wantHex {
+		t.Fatalf("test vector mismatch: got %s, want %s", gotHex, wantHex)
 	}
 }
 

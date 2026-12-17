@@ -3,6 +3,7 @@ package node
 import (
 	"context"
 	"crypto/ed25519"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -21,6 +22,7 @@ import (
 	"seti-p2p/internal/security"
 	"seti-p2p/internal/store"
 	"seti-p2p/internal/transport"
+	"seti-p2p/internal/tunnel"
 )
 
 const MaxBackgroundLRUChecks = 4
@@ -32,6 +34,9 @@ type Node struct {
 	table  *routing.RoutingTable
 	store  *store.Store
 	ln     net.Listener
+
+	ownMu      sync.RWMutex
+	ownRecords map[string]*store.NodeRecord
 
 	rpcClient transport.RPCClient
 
@@ -53,6 +58,14 @@ type Node struct {
 
 	lruCheckSem       chan struct{}
 	lruChecksInFlight int32
+
+	tunnelMgr        *tunnel.Manager
+	tunnelProfiles   *tunnel.ProfileStore
+	tunnelDedup      *tunnel.DedupCache
+	tunnelIncoming   map[[16]byte]*tunnel.TunnelConn
+	tunnelIncomingHS map[[16]byte]*tunnel.TunnelConn
+
+	appState *AppState
 }
 
 func New(cfg config.Config) (*Node, error) {
@@ -73,12 +86,13 @@ func New(cfg config.Config) (*Node, error) {
 	secClient := security.NewClient(id.Priv)
 	replay := security.NewSessionReplayCache(cfg.SecuritySessionReplay)
 
-	return &Node{
+	n := &Node{
 		cfg:         cfg,
 		id:          id,
 		nodeID:      nid,
 		table:       routing.NewRoutingTable(nid, cfg.KBucketSize),
 		store:       store.New(storePath),
+		ownRecords:  make(map[string]*store.NodeRecord),
 		conns:       make(map[net.Conn]struct{}),
 		lruCheckSem: make(chan struct{}, MaxBackgroundLRUChecks),
 		secServer:   id.Priv,
@@ -92,7 +106,12 @@ func New(cfg config.Config) (*Node, error) {
 			WriteTO:      time.Duration(cfg.WriteTimeoutMs) * time.Millisecond,
 			Sec:          secClient,
 		},
-	}, nil
+		tunnelIncoming:   make(map[[16]byte]*tunnel.TunnelConn),
+		tunnelIncomingHS: make(map[[16]byte]*tunnel.TunnelConn),
+	}
+	n.initTunnel()
+	n.initApp()
+	return n, nil
 }
 
 func (n *Node) NodeID() []byte { return n.nodeID }
@@ -148,6 +167,9 @@ func (n *Node) Start(ctx context.Context) error {
 	if err := n.store.LoadFromDisk(); err != nil {
 		n.mu.Unlock()
 		return fmt.Errorf("load dht-store: %w", err)
+	}
+	for _, rec := range n.store.OwnRecords(n.nodeID) {
+		n.trackOwnRecord(rec)
 	}
 
 	addr := net.JoinHostPort(n.cfg.ListenHost, itoa(n.cfg.ListenPort))
@@ -307,6 +329,22 @@ func (n *Node) dispatch(f *protocol.Frame) (*protocol.Frame, error) {
 		return n.handleStore(f)
 	case protocol.TypeFindValueRequest:
 		return n.handleFindValue(f)
+	case protocol.TypeTunnelBuild:
+		return n.handleTunnelBuild(f)
+	case protocol.TypeTunnelBuildOK:
+		return n.handleTunnelBuildOK(f)
+	case protocol.TypeTunnelBuildFail:
+		return n.handleTunnelBuildFail(f)
+	case protocol.TypeTunnelData:
+		return n.handleTunnelData(f)
+	case protocol.TypeTunnelAck:
+		return n.handleTunnelAck(f)
+	case protocol.TypeTunnelClose:
+		return n.handleTunnelClose(f)
+	case protocol.TypeAppMessage:
+		return n.handleAppMessage(f)
+	case protocol.TypeAppAck:
+		return n.handleAppAck(f)
 	default:
 		return nil, fmt.Errorf("unsupported message type 0x%02x", f.Type)
 	}
@@ -569,7 +607,7 @@ func (n *Node) Bootstrap(ctx context.Context) error {
 	}
 	any := false
 	for _, bp := range n.cfg.BootstrapPeers {
-		if err := n.bootstrapPing(ctx, bp.Host, bp.Port); err != nil {
+		if err := n.bootstrapPing(ctx, bp); err != nil {
 			log.Printf("node %s: bootstrap %s:%d failed: %v",
 				shortID(n.nodeID), bp.Host, bp.Port, err)
 			continue
@@ -588,10 +626,18 @@ func (n *Node) Bootstrap(ctx context.Context) error {
 	return nil
 }
 
-func (n *Node) bootstrapPing(ctx context.Context, host string, port uint16) error {
+func (n *Node) bootstrapPing(ctx context.Context, bp config.Contact) error {
 	self, err := n.SelfContact()
 	if err != nil {
 		return err
+	}
+	var expectedID []byte
+	if bp.NodeID != "" {
+		dec, err := hex.DecodeString(bp.NodeID)
+		if err != nil || len(dec) != 32 {
+			return fmt.Errorf("bootstrap: invalid pinned node_id %q", bp.NodeID)
+		}
+		expectedID = dec
 	}
 	pingTS := nowMs()
 	payload, err := protocol.EncodePayload(protocol.PingPayload{
@@ -607,7 +653,7 @@ func (n *Node) bootstrapPing(ctx context.Context, host string, port uint16) erro
 		RequestID: protocol.NewRequestID(),
 		Payload:   payload,
 	}
-	peer := routing.Contact{Host: host, Port: port}
+	peer := routing.Contact{NodeID: expectedID, Host: bp.Host, Port: bp.Port}
 	cctx, cancel := context.WithTimeout(ctx, time.Duration(n.cfg.PingTimeoutMs)*time.Millisecond)
 	defer cancel()
 	resp, err := n.rpcClient.Call(cctx, peer, req, protocol.TypePong)
@@ -621,6 +667,9 @@ func (n *Node) bootstrapPing(ctx context.Context, host string, port uint16) erro
 	c, err := routing.FromWire(p.Responder)
 	if err != nil {
 		return fmt.Errorf("bad responder contact: %w", err)
+	}
+	if len(expectedID) == 32 && !bytesEqual(c.NodeID, expectedID) {
+		return errors.New("bootstrap: responder node_id does not match pinned node_id")
 	}
 	if bytesEqual(c.NodeID, n.nodeID) {
 		return errors.New("bootstrap: responder node_id matches self")

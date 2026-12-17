@@ -108,7 +108,7 @@ func (l *Lookup) Run(ctx context.Context, target []byte) LookupResult {
 		res.Trace = append(res.Trace, trace)
 
 		respondedClosest := all.respondedClosest(target, l.Cfg.KBucketSize)
-		if !all.hasUnqueriedCloserThan(target, queried, failed, respondedClosest) {
+		if !all.hasUnqueriedCloserThan(target, queried, failed, respondedClosest, l.Cfg.KBucketSize) {
 			break
 		}
 	}
@@ -239,18 +239,18 @@ func (s *candidateSet) unqueried(target []byte, queried, failed map[string]bool,
 	return all
 }
 
-func (s *candidateSet) hasUnqueriedCloserThan(target []byte, queried, failed map[string]bool, respondedClosest []routing.Contact) bool {
-	if len(respondedClosest) == 0 {
-		for k := range s.byID {
-			if !queried[k] && !failed[k] {
+func (s *candidateSet) hasUnqueriedCloserThan(target []byte, queried, failed map[string]bool, respondedClosest []routing.Contact, k int) bool {
+	if len(respondedClosest) < k {
+		for id := range s.byID {
+			if !queried[id] && !failed[id] {
 				return true
 			}
 		}
 		return false
 	}
 	worst := routing.XorDistance(respondedClosest[len(respondedClosest)-1].NodeID, target)
-	for k, c := range s.byID {
-		if queried[k] || failed[k] {
+	for id, c := range s.byID {
+		if queried[id] || failed[id] {
 			continue
 		}
 		if routing.XorDistance(c.NodeID, target).Cmp(worst) < 0 {

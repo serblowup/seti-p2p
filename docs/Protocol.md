@@ -5,8 +5,9 @@
 Настоящий документ фиксирует формат кадра, набор типов сообщений, схемы
 payload, правила формирования `NodeID`, устройство таблицы маршрутизации
 Kademlia, алгоритм итеративного поиска узлов, хранение подписанных
-записей DHT и защищённый канал (AKE + AES-256-GCM), реализованные в
-проекте `seti-p2p` на этапах 1–4.
+записей DHT, защищённый канал (AKE + AES-256-GCM) и туннельные кадры
+версии 1, реализованные в проекте `seti-p2p` на этапах 1–5. Детальная
+спецификация туннельного протокола вынесена в `docs/Tunnel protocol.md`.
 
 Документ является **спецификацией реализации**: любое расхождение между
 этим текстом и кодом считается дефектом. Ссылки на модули даются явно:
@@ -82,6 +83,14 @@ Kademlia, алгоритм итеративного поиска узлов, х�
 Каждое чтение кадра выполняется с `SetReadDeadline`, каждая запись —
 с `SetWriteDeadline`. Бесконечное ожидание запрещено.
 
+В `RPCClient.Call` (`internal/transport/client.go`, E1-3) дедлайны
+`Dial`, `Handshake`, `WriteFrame` и `ReadFrame` дополнительно
+ограничиваются оставшимся временем `ctx.Deadline()` через
+`remainingTimeout(ctx, fallback)` — короткий контекст (например,
+`ping_timeout_ms`) реально ограничивает ожидание ответа, не дожидаясь
+более длинного `read_timeout_ms`. Покрыто
+`TestRPCCallRespectsShortContextDeadline`.
+
 ### 3.3. Ограничения
 
 Реализация **не предполагает**, что один вызов `read()` возвращает
@@ -135,7 +144,7 @@ Kademlia, алгоритм итеративного поиска узлов, х�
 |---:|---|---:|---|---|
 | 0 | `version` | 1 байт | uint8 | Версия протокола. Для версии 1 — `0x01` |
 | 1 | `type` | 1 байт | uint8 | Тип сообщения из §5 |
-| 2 | `flags` | 2 байта | uint16 | Признаки. На этапах 1–4 всегда `0` |
+| 2 | `flags` | 2 байта | uint16 | Признаки. На этапах 1–5 всегда `0` |
 | 4 | `request_id` | 16 байт | bytes | Идентификатор RPC; генерируется `crypto/rand` |
 | 20 | `payload_length` | 4 байта | uint32 | Длина payload в байтах, от 0 до `MAX_FRAME_PAYLOAD` |
 | 24 | `payload` | переменно | bytes | Сериализованные данные сообщения либо ciphertext |
@@ -150,8 +159,8 @@ Kademlia, алгоритм итеративного поиска узлов, х�
   ошибкой, соединение закрывается.
 - Значение `version` должно совпадать с `PROTOCOL_VERSION` узла.
   Иначе кадр отклоняется с `ErrBadVersion`.
-- Поле `flags` на этапах 1–4 не интерпретируется; зарезервировано
-  под признаки ответа, ошибки и фрагментации на будущих этапах.
+- Поле `flags` на этапах 1–5 не интерпретируется; зарезервировано
+  под признаки ответа, ошибки и фрагментации (передача файлов, этап 7).
 
 ### 4.3. Корреляция RPC
 
@@ -198,13 +207,21 @@ Kademlia, алгоритм итеративного поиска узлов, х�
 | `0x09` | `AKE_INIT` | клиент → сервер | Первое сообщение AKE |
 | `0x0A` | `AKE_RESP` | сервер → клиент | Ответ AKE с подписью транскрипта |
 | `0x0B` | `AKEFIN` | клиент → сервер | Подпись клиента над транскриптом |
-| `0x7F` | `ERROR` | ответ/уведомление | Ошибка протокола или обработки запроса |
+| `0x0C` | `TUNNEL_BUILD` | инициатор → хопы | Построение туннельного маршрута (этап 5) |
+| `0x0D` | `TUNNEL_BUILD_OK` | хопы → инициатор | Подтверждение включения ретранслятора/получателя |
+| `0x0E` | `TUNNEL_BUILD_FAIL` | хоп → предыдущий | Отказ включения в маршрут |
+| `0x0F` | `TUNNEL_DATA` | двунаправленный | Передача зашифрованных данных/handshake по туннелю |
+| `0x10` | `TUNNEL_ACK` | получатель → инициатор | Подтверждение туннельного кадра |
+| `0x11` | `TUNNEL_CLOSE` | инициатор → хопы | Закрытие туннеля |
+| `0x12` | `APP_MESSAGE` | инициатор → получатель | Прикладное сообщение поверх E2E-туннеля |
+| `0x13` | `APP_ACK` | получатель → инициатор | Подтверждение доставки прикладного сообщения |
+| `0x7F` | `ERROR` | ответ/уведомление | Ошибка протокола/обработки (опционально `failed_node_id`) |
 
-Коды `0x0C–0x3F` резервируются для следующих этапов: `TUNNEL_BUILD`,
-`TUNNEL_DATA`, `APP_MESSAGE` и т. д. Изменение существующих кодов в
-версии 1 не допускается; введение новых типов возможно без повышения
-версии, поскольку получатель обязан отклонить неизвестный тип как
-ошибку протокола.
+Коды `0x14–0x3F` резервируются для последующих расширений (например,
+`APP_FILE_*` на этапе 7). Подробные схемы кадров `0x0C–0x13` описаны в
+`docs/Tunnel protocol.md`. Изменение существующих кодов в версии 1 не
+допускается; получатель обязан отклонить неизвестный тип как ошибку
+протокола.
 
 Реализация: `internal/protocol/frame.go`.
 
@@ -969,12 +986,13 @@ lookup_node(target_node_id) -> LookupResult
 5. При успешном ответе `peer` помечается `responded`; контакты из
    ответа добавляются в `byID` (дубликаты по `NodeID` отбрасываются).
 6. При ошибке `peer` помечается `failed`.
-7. Поиск продолжается, пока существует хотя бы один неопрошенный
-   и не-`failed` кандидат, который ближе текущего `k`-го
-   **ответившего** (`respondedClosest(k)`). Если `responded` пуст —
-   продолжается, пока есть неопрошенные.
-8. Поиск завершается, когда дальнейший опрос не может улучшить
-   список ближайших `k` ответивших, либо когда пул неопрошенных
+7. Поиск продолжается, пока `len(respondedClosest) < k` (и есть хотя бы
+   один неопрошенный не-`failed` кандидат) либо существует неопрошенный
+   и не-`failed` кандидат, который ближе текущего `k`-го **ответившего**
+   (`respondedClosest(k)`). Это исключает преждевременную остановку,
+   когда ответивших ещё меньше `k` (E2-6).
+8. Поиск завершается, когда набрано `k` ответивших и дальнейший опрос не
+   может улучшить список ближайших `k`, либо когда пул неопрошенных
    кандидатов исчерпан.
 
 Условие остановки (§14.2, п. 7) **не зависит** от того, найдена ли цель
@@ -1041,7 +1059,12 @@ Seed-узел запускается с пустым `bootstrap_peers`. Это *
 1. Загрузку или создание identity-ключа и вычисление `NodeID`
    (с проверкой `pub`/`priv` при загрузке, §7.3).
 2. Установление TCP-соединения с хотя бы одним bootstrap-контактом.
-3. `AKE` с bootstrap-узлом (§16.7).
+3. `AKE` с bootstrap-узлом (§16.7). Если в `bootstrap_peers` указан
+   `node_id` (64 hex-символа в JSON или формат `<node_id>@host:port` в
+   `SETI_BOOTSTRAP_PEERS`), он передаётся как `expectedPeerID` в
+   `ClientHandshake` и дополнительно сверяется с `Responder.NodeID` в
+   `PONG` (закрепление идентичности bootstrap-пира, E4-2, ТЗ §11.3;
+   покрыто `TestBootstrapPinnedNodeID`).
 4. `PING` bootstrap-узлу через `SecureConn`.
 5. Проверку `PONG` (валидация `PONG`, §12.2: `FromWire`,
    `NodeID` не совпадает с self, эхо `PingTimestampMs`).
@@ -1459,18 +1482,17 @@ buckets 2.70–2.95.
   этапе 4**: прикладной payload отправителя шифруется ключом
   `SecureConn` между отправителем и получателем.
 
-Остаются вне протокола версии 1 в текущем состоянии:
+Остаются вне протокола версии 1 в текущем состоянии (этапы 1–5):
 
-- туннельная ретрансляция (`TUNNEL_BUILD`, `TUNNEL_DATA`, …);
-- прикладные сообщения и передача файлов;
-- защита от Sybil/Eclipse за пределами ограниченности k-bucket;
+- передача файлов с блочной проверкой SHA-256 (`APP_FILE_*`, этап 7);
+- защита от Sybil/Eclipse за пределами ограниченности k-bucket (этап 7);
 - анонимность относительно глобального наблюдателя;
 - глобальная согласованность записей (quorum, vector clock, anti-entropy);
 - NAT traversal.
 
-Эти пункты — предмет этапа 5 и расширений. Протокол
-версии 1 спроектирован так, чтобы их добавление не требовало
-изменения формата кадра.
+Туннельная ретрансляция (`0x0C–0x11`), сквозная E2E-защита поверх
+`TunnelConn` и прикладные сообщения (`0x12–0x13`) реализованы на этапе 5
+без изменения формата кадра версии 1 (см. `docs/Tunnel protocol.md`).
 
 **IPv6 поддерживается** (в скобках, `[::1]:9101`), но IPv4-mapped
 IPv6 (`::ffff:127.0.0.1`) нормализуется в IPv4. Это осознанно: один
@@ -1485,7 +1507,7 @@ IPv6 (`::ffff:127.0.0.1`) нормализуется в IPv4. Это осозн�
 
 ---
 
-## 18. Соответствие требованиям ТЗ этапов 1–4
+## 18. Соответствие требованиям ТЗ этапов 1–5
 
 | Требование ТЗ | Раздел документа |
 |---|---|
@@ -1544,6 +1566,7 @@ IPv6 (`::ffff:127.0.0.1`) нормализуется в IPv4. Это осозн�
 | Ограничения модели | §7.5, §16.7.8, §17 |
 | IPv6 в скобках, IPv4-mapped нормализуется в IPv4 | §17 |
 | `multi-seed` при `KILL_REPLICA=1` — ограничение модели | §15.6, §17 |
+| Туннельная передача (`0x0C–0x13`), E2E, пул, восстановление | `docs/Tunnel protocol.md`, `docs/sprints/5.md` |
 
 ---
 
@@ -1551,17 +1574,18 @@ IPv6 (`::ffff:127.0.0.1`) нормализуется в IPv4. Это осозн�
 
 | Модуль | Файлы |
 |---|---|
-| Транспорт | `internal/transport/conn.go`, `internal/transport/client.go` |
+| Транспорт | `internal/transport/conn.go`, `internal/transport/client.go`, `internal/transport/hop_error.go` |
 | Протокол | `internal/protocol/frame.go`, `internal/protocol/messages.go`, `internal/protocol/codec.go`, `internal/protocol/altcodecs.go` |
 | Безопасность | `internal/security/ake.go`, `internal/security/ake_io.go`, `internal/security/client.go`, `internal/security/secure_conn.go`, `internal/security/session.go`, `internal/security/transcript.go` |
+| Туннель | `internal/tunnel/route.go`, `internal/tunnel/fsm.go`, `internal/tunnel/manager.go`, `internal/tunnel/tunnel.go`, `internal/tunnel/tunnel_conn.go`, `internal/tunnel/e2e.go`, `internal/tunnel/dedup.go`, `internal/tunnel/profile.go`, `internal/tunnel/store.go`, `internal/tunnel/selector.go` |
 | Идентичность | `internal/identity/identity.go` |
 | Адреса | `internal/netutil/addr.go` |
 | Маршрутизация | `internal/routing/contact.go`, `internal/routing/distance.go`, `internal/routing/bucket.go`, `internal/routing/table.go` |
 | DHT lookup | `internal/dht/lookup.go`, `internal/dht/find_value.go` |
 | Формат записи | `internal/store/record.go` |
 | Локальное хранилище | `internal/store/store.go` |
-| Узел | `internal/node/node.go`, `internal/node/lookup.go`, `internal/node/store_handlers.go`, `internal/node/dht_ops.go`, `internal/node/republish.go`, `internal/node/alias.go` |
+| Узел | `internal/node/node.go`, `internal/node/lookup.go`, `internal/node/store_handlers.go`, `internal/node/dht_ops.go`, `internal/node/republish.go`, `internal/node/alias.go`, `internal/node/tunnel.go`, `internal/node/tunnel_handlers.go`, `internal/node/app.go` |
 | CLI | `cmd/node/main.go` |
 | Конфигурация | `internal/config/config.go` |
-| Сценарии | `scripts/demo.sh`, `scripts/lookup.sh`, `scripts/bench.sh`, `scripts/check_non_degenerate.sh`, `scripts/bootstrap_schemes.sh`, `scripts/compare_bootstrap_schemes.sh`, `scripts/store_experiment.sh`, `scripts/security_experiment.sh` |
+| Сценарии | `scripts/demo.sh`, `scripts/lookup.sh`, `scripts/bench.sh`, `scripts/check_non_degenerate.sh`, `scripts/bootstrap_schemes.sh`, `scripts/compare_bootstrap_schemes.sh`, `scripts/store_experiment.sh`, `scripts/security_experiment.sh`, `scripts/tunnel_experiment.sh` |
 | Документы | `docs/Architecture.md`, `docs/Node record.md`, `docs/Threat model.md`, `docs/Serialization comparison.md`, `docs/sprints/1.md`, `docs/sprints/2.md`, `docs/sprints/3.md`, `docs/sprints/4.md` |

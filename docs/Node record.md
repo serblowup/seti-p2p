@@ -122,7 +122,8 @@ alias=<normalized>
 `Validate(now, prev)`:
 
 1. `Verify()`;
-2. `len(Addresses) > 0` и `len(Addresses) <= MaxAddresses`;
+2. `len(CanonicalBytes()) <= MaxRecordBytes` (`4096` байт, иначе `ErrRecordTooLarge`);
+3. `len(Addresses) > 0` и `len(Addresses) <= MaxAddresses`;
 3. каждый адрес — `netutil.ValidateHostPort(a) == a` (уже нормализован);
 4. если `Alias != ""`: `NormalizeAlias(Alias) == Alias`, иначе —
    `ErrRecordInvalid`. Это защищает от записи с ненормализованным
@@ -132,10 +133,17 @@ alias=<normalized>
 5. `ExpiresAt > now.Unix()`;
 6. `IssuedAt <= now.Unix() + MaxClockSkewSec`;
 7. `ExpiresAt > IssuedAt`;
-8. если `prev != nil`, то `SequenceNumber >= prev.SequenceNumber`.
-
-Условие `>=` (а не `>`) намеренно: повторная публикация той же
-версии при `republish` не считается откатом.
+8. если `prev != nil`:
+   - при `SequenceNumber < prev.SequenceNumber` — отклоняется (`ErrRecordRollback`);
+   - при `SequenceNumber == prev.SequenceNumber` — допускается только
+     идемпотентный повтор **идентичной** записи (`CanonicalBytes` и
+     `Signature` совпадают); замена другим содержимым при равном
+     `sequence_number` отклоняется с `ErrRecordRollback` (E3-6).
+     При конфликте двух разных владельцев одного псевдонима на равном
+     `sequence_number` остаётся существующий владелец, а строго больший
+     `sequence_number` побеждает по правилу LWW (E3-8; покрыто
+     `TestStoreEqualSeqDifferentContentRejected` и
+     `TestAliasConflictTwoOwners`).
 
 ---
 
@@ -254,7 +262,11 @@ alias=<normalized>
 
 Владелец раз в `TTL/2` вызывает `republishOnce`:
 
-1. `store.OwnRecords(nodeID)` — все свои записи;
+1. `n.ownRecordsSnapshot()` — собственные публикуемые записи владельца
+   хранятся отдельно от общего кэша/реплик `store` (`Node.ownRecords`,
+   пополняется в `Put`, `PutLocal` и при старте из `store.OwnRecords`),
+   поэтому очистка `store.DeleteExpired()` по TTL не лишает владельца
+   источника для переопубликования (E3-7);
 2. для каждой — `cloneForRepublish(prev, now, TTLSeconds)`:
    - те же `NodeID`, `IdentityPublicKey`, `Addresses`, `Alias`;
    - новые `IssuedAt`, `ExpiresAt`;
@@ -298,9 +310,14 @@ alias=<normalized>
 
 `R = 3` — число хранителей, **три ближайших по XOR к ключу**:
 
-- `Lookup(key)` возвращает до `K` ближайших;
-- `selectReplicasByXOR(lookupRes.Closest, R)` возвращает до `R = 3`
-  ближайших, **включая владельца, если он в тройке**;
+- `Lookup(key)` возвращает ближайших ответивших и обнаруженных кандидатов;
+- `orderCandidatesByXOR(key, lookupRes.Closest, lookupRes.Discovered, table.Nearest(...))`
+  формирует единый дедуплицированный список кандидатов в порядке возрастания
+  XOR-расстояния до `key` (включая владельца, если он в тройке);
+- `Put` отправляет `STORE` первым `R = 3` кандидатам; если часть из них
+  недоступна или `Closest` содержит меньше `R` узлов, выполняется автоматический
+  добор следующих кандидатов из XOR-списка до достижения `R = 3` подтверждений
+  или исчерпания пула (E3-4);
 - успех `Put` — при `acks >= StoreAckThreshold = 2`.
 
 **Семантика полей `StorePutResult`:**
