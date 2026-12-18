@@ -8,7 +8,7 @@
 
 **Курсовая работа:** «Защищённая оверлейная сеть передачи данных на
 основе пиринговых протоколов».
-**Текущий статус:** этапы 1–7 завершены (транспорт, кадрирование,
+**Текущий статус:** этапы 1–8 завершены (транспорт, кадрирование,
 идентичность, Kademlia DHT, bootstrap, `PING`, `FIND_NODE`, `STORE`,
 `FIND_VALUE`, подписанные `NodeRecord`, репликация `R = 3`, TTL,
 переопубликование, псевдонимы, собственный AKE, `SecureConn`,
@@ -16,7 +16,8 @@ replay-защита, туннельная ретрансляция через 3 
 сквозная E2E-защита, прикладные сообщения и передача файлов с SHA-256,
 пул туннелей, автоматическое восстановление, масштабированный стенд
 `N = 20–21, K = 4`, ограниченный underlay, `tc/netem`, профилирование
-ретрансляторов и контрмеры Sybil/Eclipse).
+ретрансляторов, контрмеры Sybil/Eclipse, сводные экспериментальные серии
+с `manifest.json`, статистическая обработка и графики).
 **Уровень:** продвинутый (`N = 20`, `K = 4`, `R = 3`, четыре
 bootstrap-схемы, собственный AKE на Ed25519/X25519/HKDF-SHA-256/AES-256-GCM,
 туннель из 3 ретрансляторов + пул из 3 туннелей).
@@ -173,9 +174,27 @@ bootstrap-схемы, собственный AKE на Ed25519/X25519/HKDF-SHA-25
 - Сводная регрессия `scripts/stage7_regression.sh` →
   `results/7/regression-report.json`, `results/7/regression-summary.txt`.
 
-### Что НЕ реализовано (границы этапов 1–7)
+### Этап 8
 
-- Сводный статистический эксперимент и графики (этап 8).
+- Единый оркестратор сводных серий `cmd/stand/stage8_suite.go` и скрипт
+  `scripts/stage8_run.sh` (`collect`, `analyze`, `all`) с сохранением
+  сырых CSV/JSON в `results/8/raw/`, копий конфигураций в
+  `results/8/configs/` и машиночитаемого `results/8/manifest.json`
+  (`git_commit`, `go_version`, `seed`, `time_base = monotonic_ns`,
+  `sha256` всех артефактов).
+- Раздельные замеры в `internal/node/app.go`: `tunnel_build_ms`,
+  `first_message_ms`, `established_message_ms`, а также `detect_ms`,
+  `switch_ms`, `recovery_ms` при отказе ретранслятора.
+- Автономный скрипт статистического анализа и графиков
+  `scripts/stage8_analyze.py` (`--self-test`, проверка `sha256`,
+  `p95` строго при `n >= 20`, без `p99`, `outliers_iqr` без удаления
+  выбросов) → `results/8/tables/` и `results/8/charts/`.
+- План эксперимента (`docs/Stage 8 experiment plan.md`), черновик
+  результатов и интерпретации (`docs/Stage 8 results.md`) и отчёт
+  `docs/sprints/8.md`.
+
+### Что НЕ реализовано (границы этапов 1–8)
+
 - Глобальная согласованность записей (quorum, vector clock, anti-entropy).
 - NAT traversal.
 
@@ -204,6 +223,10 @@ bootstrap-схемы, собственный AKE на Ed25519/X25519/HKDF-SHA-25
   underlay `scripts/underlay_experiment.sh` (этап 7).
 - (Опционально) **tc** (`iproute2`) и **sudo** — для сценария управляемой
   деградации сети `scripts/netem_experiment.sh` (этап 7, Linux).
+- (Опционально) **Python 3** и **matplotlib** (`>= 3.8`) — для
+  статистической обработки и построения графиков этапа 8
+  (`scripts/stage8_analyze.py`). Установка:
+  `python3 -m pip install matplotlib`.
 
 ---
 
@@ -475,6 +498,17 @@ sudo ./scripts/netem_experiment.sh
 `relay-profile/`, `sybil-eclipse/`, `regression-report.json`,
 `regression-summary.txt`).
 
+### 5.11. Этап 8 (сводный эксперимент, статистика и графики)
+
+```bash
+./scripts/stage8_run.sh all
+python3 scripts/stage8_analyze.py --self-test
+python3 scripts/stage8_analyze.py --input results/8 --output results/8
+```
+
+Артефакты сохраняются в `results/8/` (`manifest.json`, `configs/`, `raw/`,
+`tables/`, `charts/`).
+
 ---
 
 ## 6. Конфигурация
@@ -651,7 +685,8 @@ seti-p2p/
 │       ├── nobootstrap_failures.go
 │       ├── stage7_files.go
 │       ├── stage7_profile.go
-│       └── stage7_sybil.go
+│       ├── stage7_sybil.go
+│       └── stage8_suite.go
 ├── docs/
 │   ├── Architecture.md
 │   ├── Protocol.md
@@ -660,6 +695,8 @@ seti-p2p/
 │   ├── Threat model.md
 │   ├── Serialization comparison.md
 │   ├── Stage 7 experiment plan.md
+│   ├── Stage 8 experiment plan.md
+│   ├── Stage 8 results.md
 │   └── sprints/
 │       ├── 1.md
 │       ├── 2.md
@@ -667,7 +704,8 @@ seti-p2p/
 │       ├── 4.md
 │       ├── 5.md
 │       ├── 6.md
-│       └── 7.md
+│       ├── 7.md
+│       └── 8.md
 ├── internal/
 │   ├── config/
 │   ├── identity/
@@ -694,7 +732,9 @@ seti-p2p/
 │   ├── stage6_run.sh
 │   ├── underlay_experiment.sh
 │   ├── netem_experiment.sh
-│   └── stage7_regression.sh
+│   ├── stage7_regression.sh
+│   ├── stage8_run.sh
+│   └── stage8_analyze.py
 ├── results/
 │   ├── 1/
 │   │   ├── serialization-bench.txt
@@ -746,14 +786,20 @@ seti-p2p/
 │   │   ├── schemes/
 │   │   ├── no-bootstrap/
 │   │   └── failures/
-│   └── 7/
-│       ├── files/
-│       ├── underlay/
-│       ├── netem/
-│       ├── relay-profile/
-│       ├── sybil-eclipse/
-│       ├── regression-report.json
-│       └── regression-summary.txt
+│   ├── 7/
+│   │   ├── files/
+│   │   ├── underlay/
+│   │   ├── netem/
+│   │   ├── relay-profile/
+│   │   ├── sybil-eclipse/
+│   │   ├── regression-report.json
+│   │   └── regression-summary.txt
+│   └── 8/
+│       ├── manifest.json
+│       ├── configs/
+│       ├── raw/
+│       ├── tables/
+│       └── charts/
 ├── tests/
 │   ├── unit/
 │   │   ├── ake_test.go
@@ -966,10 +1012,13 @@ go test ./... -count=1
 - **`docs/sprints/1.md`**, **`docs/sprints/2.md`**,
   **`docs/sprints/3.md`**, **`docs/sprints/4.md`**,
   **`docs/sprints/5.md`**, **`docs/sprints/6.md`**,
-  **`docs/sprints/7.md`** — отчёты по этапам с таблицами
+  **`docs/sprints/7.md`**, **`docs/sprints/8.md`** — отчёты по этапам с таблицами
   «требование → где реализовано».
 - **`docs/Stage 7 experiment plan.md`** — план расширений, гипотезы и
   критерии успешности этапа 7.
+- **`docs/Stage 8 experiment plan.md`** и **`docs/Stage 8 results.md`** —
+  формальный план сводного эксперимента (S1–S11) и черновик раздела
+  результатов, таблиц, графиков и ограничений для пояснительной записки.
 
 ---
 
@@ -1119,10 +1168,10 @@ NODES=5 K=3 SCHEME=star RUNS=3 KILL_REPLICA=0 ./scripts/store_experiment.sh
 
 | Сценарий | Результат | Артефакты |
 |---|---|---|
-| Восстановление после отказа ретранслятора (E5-6) | `30/30 delivered`, `30/30 recovered`, `rtt_ms`: 8–10 мс | `results/5/tunnel-recovery.csv`, `tunnel-recovery.txt` |
-| Пул туннелей и переключение без прямого fallback (E5-8) | `30/30 delivered`, `30/30 switched`, `rtt_ms`: 3–10 мс | `results/5/tunnel-pool.csv`, `tunnel-pool.txt` |
-| Выбор кандидатов `random` vs `rating` (E5-7) | `random: 5`, `rating: 5` (10 записей в `selector-log.jsonl`) | `results/5/rating-random.jsonl`, `rating-rating.jsonl`, `selector-log.jsonl`, `rating-comparison.txt` |
-| Захват pcap на 21-узловом стенде (E5-4) | `PASS: no plaintext application payload in pcap` (136 пакетов, 23 147 байт) | `results/5/tunnel-relay.pcap`, `tunnel-pcap.txt`, `tunnel-pcap-init.log` |
+| Восстановление после отказа ретранслятора (E5-6) | `30/30 delivered`, `30/30 recovered`, `rtt_ms`: 11–14 мс (медиана 12 мс) | `results/5/tunnel-recovery.csv`, `tunnel-recovery.txt` |
+| Пул туннелей и переключение без прямого fallback (E5-8) | `30/30 delivered`, `30/30 switched`, `standby_count=3`, `rtt_ms`: 4–16 мс (медиана 6 мс) | `results/5/tunnel-pool.csv`, `tunnel-pool.txt` |
+| Выбор кандидатов `random` vs `rating` (E5-7) | `random: 5`, `rating: 5` (`mode=random`/`mode=rating`, `n=20`, `k=4`, `alpha=3`) | `results/5/rating-random.jsonl`, `rating-rating.jsonl`, `selector-log.jsonl`, `rating-comparison.txt` |
+| Захват pcap на 21-узловом стенде (E5-4) | `PASS: no plaintext application payload in pcap` (16 275 байт, 70 пакетов) | `results/5/tunnel-relay.pcap`, `tunnel-pcap.txt`, `tunnel-pcap-init.log` |
 
 Все тесты (`go test ./... -count=1`) зелёные: `internal/protocol`,
 `internal/security`, `tests/unit`, `tests/integration`.
@@ -1131,10 +1180,10 @@ NODES=5 K=3 SCHEME=star RUNS=3 KILL_REPLICA=0 ./scripts/store_experiment.sh
 
 ## 16. Результаты этапа 6 (`N = 20–21, K = 4, ALPHA = 3, R = 3`)
 
-- **Стенд и сходимость (E6-1):** `5/5` (`converged=true`, дрейф `1.33%–7.25%`, `11.7–15.5 с`) — `results/6/run-20261217-141604-star-n20/`.
-- **4 bootstrap-схемы (E6-2, E6-3, E6-4, E6-7):** `star`, `ring`, `tree`, `multi-seed` — `config-diff-check.json` (`identical=true`), `nondegeneracy=PASS` на всех 4 схемах, `30/30` (120/120) контрольных lookup через промежуточный узел (`rpcs_avg` `6.07–6.70`, `iters_avg` `2.07–2.23`, медиана `2.0–2.5 мс`, p95 `3.0–4.0 мс`) — `results/6/schemes/comparison.csv`.
+- **Стенд и сходимость (E6-1):** `5/5` (`converged=true`, `round1=100%`, `round2=100%`, `contacts=201->214`, `drift=6.47%`, `duration=12065ms`) — `results/6/run-20261217-154554-star-n20/`.
+- **4 bootstrap-схемы (E6-2, E6-3, E6-4, E6-7):** `star`, `ring`, `tree`, `multi-seed` — `config-diff-check.json` (`identical=true`), `nondegeneracy=PASS` на всех 4 схемах, `30/30` (120/120) контрольных lookup через промежуточный узел (`rpcs_avg` `6.37–6.87`, `iters_avg` `2.17–2.30`, медиана `3.00 мс`, p95 `4.00–5.00 мс`) — `results/6/schemes/comparison.csv`.
 - **Работа без bootstrap (E6-5):** после остановки seed `FIND_NODE 10/10`, `FIND_VALUE 10/10` — `results/6/no-bootstrap/`.
-- **Инъекции 3 отказов (E6-6):** `keeper_failure 5/5` (медиана `2.0 мс`), `lookup_candidate_failure 5/5` (`3.0 мс`), `relay_failure 5/5` (`20.0 мс`, `direct_fallback=false`) — `results/6/failures/`.
+- **Инъекции 3 отказов (E6-6):** `keeper_failure 5/5` (медиана `3.0 мс`), `lookup_candidate_failure 5/5` (`3.0 мс`), `relay_failure 5/5` (`26.0 мс`, `recovered=true`, `direct_fallback=false`) — `results/6/failures/`.
 - **Итоговый манифест (E6-8):** `results/6/manifest.json`.
 
 ---
@@ -1173,7 +1222,20 @@ NODES=5 K=3 SCHEME=star RUNS=3 KILL_REPLICA=0 ./scripts/store_experiment.sh
 
 ---
 
-## 18. Ограничения
+## 18. Результаты этапа 8
+
+- **Манифест и сырые данные (E8-2, E8-3):** `results/8/manifest.json` (`experiment_id = stage8-20261218-145146-n20-k4`, `seed = 20261217`, `N=20`, `K=4`, `ALPHA=3`, `R=3`, `timeouts_ms`: connect 3000, read/ping/write 5000, tunnel_ack 3000, file 30000; `24` артефакта с `sha256` + `raw/security_negative.json`, `14/14 PASS`; `git_commit = "unknown"` — прогон вне корня репозитория).
+- **Bootstrap (`5/5` сходимость × 4 схемы, `120/120` lookup):** `star` `rpcs 6.57`, `iters 2.20`, `med 3.00 мс`, `p95 4.00 мс`; `ring` `6.53 / 2.23 / 3.00 / 5.00`; `tree` `6.63 / 2.23 / 3.00 / 4.00`; `multi-seed` `6.83 / 2.30 / 3.00 / 4.55`; `avg_contacts` `8.20 / 10.25 / 8.65 / 8.80`; `avg_buckets` `4.40 / 4.35 / 4.25 / 4.40`; медиана сходимости `11 833–12 068 мс` (`n=5`). Различия между схемами в пределах `0.3` RPC и `1.5 мс` `p95`.
+- **Сообщения (`n=30`, `30/30`):** `tunnel_build_ms` медиана `16.02 мс` (`mean 16.23`, `p95 17.90`), `first_message_ms` `22.81 мс` (`mean 22.93`, `p95 24.56`), `established_message_ms` `6.36 мс` (`mean 6.48`, `p95 7.27`) — в 3.6× быстрее на установленной E2E-сессии.
+- **Отказы (`n=10`):** хранитель `10/10` (`find_value_duration_ms` med `5.00`, mean `4.70`, max `6.00`), кандидат lookup `10/10` (`find_node_duration_ms` med `4.00`, mean `3.90`, max `5.00`), ретранслятор: `detect_ms` `1.71–1.95 мс`; `pool_switch` `10/10` (`detect 1.95 / switch 6.55 / total 8.71 мс`) против `rebuild` `9/10` (`detect 1.71 / recovery 22.27 / total 24.22 мс`) — переключение пула в 3.4× быстрее перестроения.
+- **Файлы (`20/20 SHA-256 OK`):** `1 KiB` `13.0 мс / 76.9 KiB/s / overhead 0.805`; `64 KiB` `24.0 / 2 666.7 / 0.344`; `256 KiB` `76.0 / 3 368.4 / 0.341`; `1 MiB` `279.0 / 3 670.2 / 0.340`; рост goodput в 47.7×.
+- **Профиль (`n=30`):** `random` `1/30` (`3.3%`, выбор отказавших `64.4%`, `dur_med 0.0` — быстрый отказ) vs `rating` `30/30` (`100.0%`, `0.0%`, `13.0 / 13.1 / 14.0 мс`).
+- **Sybil/Eclipse:** захват bucket `100.0% → 25.0%`; Eclipse lookup `17/30 (56.7%) → 27/30 (90.0%)`; рост RPC `4.87 → 14.33` (в 2.9×).
+- **Анализ и графики (E8-4, E8-5, E8-7, E8-8):** `scripts/stage8_analyze.py` (`--self-test PASS`, проверен чистый повтор генерации `results/8/tables/` и `results/8/charts/`); `p95` только при `n >= 20`, `p99` не приводится, `outliers_iqr` без удаления выбросов; 6 графиков (`fig1..fig6`, PNG 300 DPI + SVG).
+
+---
+
+## 19. Ограничения
 
 - **Loopback-развёртывание.** Нулевые задержки, отсутствие реальных
   сетевых эффектов. Метрики времени (1 мс) не переносятся на реальные
@@ -1205,17 +1267,20 @@ NODES=5 K=3 SCHEME=star RUNS=3 KILL_REPLICA=0 ./scripts/store_experiment.sh
 - **`multi-seed` при `KILL_REPLICA=1`.** Жертвой может стать seed-узел
   (`node-02..node-04`); victim 60% — ограничение модели `multi-seed`,
   не дефект `FIND_VALUE`.
+- **`outliers_iqr` при IQR=0.** В `summary_stats.md` при `IQR=0`
+  (`S2 lookup (star)` `outliers_iqr=10`, `S6 pool_switch switch_ms=0`
+  `outliers_iqr=1`, `S7 1 MiB` `outliers_iqr=2`) формально в «выбросы»
+  попадают значения ≠ медианы; выбросы не удаляются, все наблюдения
+  участвуют в статистике.
 
 Полная модель угроз — `docs/Threat model.md`.
 
 ---
 
-## 19. Дальнейшие этапы
+## 20. Дальнейшие этапы
 
-- **Этап 8.** Сводный эксперимент с `manifest.json`, статистикой и
-  построением графиков из сырых CSV/JSON.
 - **Этапы 9–10.** Финальная документация/CI, репетиция чистого запуска
-  и защита.
+  в чистой среде и защита.
 
 Архитектура готова к этим расширениям без переписывания базовых
 модулей.

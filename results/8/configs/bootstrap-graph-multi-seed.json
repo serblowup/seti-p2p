@@ -1,0 +1,156 @@
+[
+  {
+    "node": 1,
+    "port": 19191,
+    "bootstrap_ports": []
+  },
+  {
+    "node": 2,
+    "port": 19192,
+    "bootstrap_ports": [
+      19191
+    ]
+  },
+  {
+    "node": 3,
+    "port": 19193,
+    "bootstrap_ports": [
+      19192
+    ]
+  },
+  {
+    "node": 4,
+    "port": 19194,
+    "bootstrap_ports": [
+      19193
+    ]
+  },
+  {
+    "node": 5,
+    "port": 19195,
+    "bootstrap_ports": [
+      19191,
+      19192
+    ]
+  },
+  {
+    "node": 6,
+    "port": 19196,
+    "bootstrap_ports": [
+      19192,
+      19193
+    ]
+  },
+  {
+    "node": 7,
+    "port": 19197,
+    "bootstrap_ports": [
+      19193,
+      19194
+    ]
+  },
+  {
+    "node": 8,
+    "port": 19198,
+    "bootstrap_ports": [
+      19194,
+      19191
+    ]
+  },
+  {
+    "node": 9,
+    "port": 19199,
+    "bootstrap_ports": [
+      19191,
+      19192
+    ]
+  },
+  {
+    "node": 10,
+    "port": 19200,
+    "bootstrap_ports": [
+      19192,
+      19193
+    ]
+  },
+  {
+    "node": 11,
+    "port": 19201,
+    "bootstrap_ports": [
+      19193,
+      19194
+    ]
+  },
+  {
+    "node": 12,
+    "port": 19202,
+    "bootstrap_ports": [
+      19194,
+      19191
+    ]
+  },
+  {
+    "node": 13,
+    "port": 19203,
+    "bootstrap_ports": [
+      19191,
+      19192
+    ]
+  },
+  {
+    "node": 14,
+    "port": 19204,
+    "bootstrap_ports": [
+      19192,
+      19193
+    ]
+  },
+  {
+    "node": 15,
+    "port": 19205,
+    "bootstrap_ports": [
+      19193,
+      19194
+    ]
+  },
+  {
+    "node": 16,
+    "port": 19206,
+    "bootstrap_ports": [
+      19194,
+      19191
+    ]
+  },
+  {
+    "node": 17,
+    "port": 19207,
+    "bootstrap_ports": [
+      19191,
+      19192
+    ]
+  },
+  {
+    "node": 18,
+    "port": 19208,
+    "bootstrap_ports": [
+      19192,
+      19193
+    ]
+  },
+  {
+    "node": 19,
+    "port": 19209,
+    "bootstrap_ports": [
+      19193,
+      19194
+    ]
+  },
+  {
+    "node": 20,
+    "port": 19210,
+    "bootstrap_ports": [
+      19194,
+      19191
+    ]
+  }
+]

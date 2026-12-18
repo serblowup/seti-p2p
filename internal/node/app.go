@@ -27,6 +27,9 @@ type MessageRecord struct {
 	DirectFallback bool     `json:"direct_fallback"`
 	Recovered      bool     `json:"recovered"`
 	Switched       bool     `json:"switched"`
+	DetectMs       float64  `json:"detect_ms,omitempty"`
+	SwitchMs       float64  `json:"switch_ms,omitempty"`
+	RecoveryMs     float64  `json:"recovery_ms,omitempty"`
 	Error          string   `json:"error,omitempty"`
 }
 
@@ -105,12 +108,15 @@ func (n *Node) SendMessageVia(ctx context.Context, tunnelID [16]byte, to routing
 		n.appState.mu.Unlock()
 	}()
 
+	sendStart := time.Now()
 	sendErr := n.tunnelMgr.SendTunnelData(ctx, tunnelID, tunnel.TunnelKindApp, protocol.TunnelDirForward, payload)
 	if sendErr != nil {
 		var he *transport.HopError
 		if errors.As(sendErr, &he) {
+			rec.DetectMs = float64(time.Since(sendStart).Microseconds()) / 1000.0
 			log.Printf("send_message %x: hop %x failed, trying standby pool", mid[:4], he.NodeID[:4])
 			switched := false
+			switchStart := time.Now()
 			for _, standby := range n.tunnelMgr.StandbyFromPool() {
 				if standby.ID == tunnelID {
 					continue
@@ -126,6 +132,7 @@ func (n *Node) SendMessageVia(ctx context.Context, tunnelID [16]byte, to routing
 				}
 				sendErr = n.tunnelMgr.SendTunnelData(ctx, standby.ID, tunnel.TunnelKindApp, protocol.TunnelDirForward, payload2)
 				if sendErr == nil {
+					rec.SwitchMs = float64(time.Since(switchStart).Microseconds()) / 1000.0
 					switched = true
 					break
 				}
@@ -136,6 +143,7 @@ func (n *Node) SendMessageVia(ctx context.Context, tunnelID [16]byte, to routing
 			}
 			if !switched && sendErr != nil {
 				log.Printf("send_message %x: no standby, rebuilding tunnel with exclude=%x", mid[:4], he.NodeID[:4])
+				rebuildStart := time.Now()
 				t2, _, err2 := n.BuildTunnelExcluding(ctx, to, n.cfg.TunnelRelayRatingEnabled, t.E2ESession() != nil, he.NodeID)
 				if err2 == nil {
 					rec.TunnelID = t2.ID
@@ -144,6 +152,9 @@ func (n *Node) SendMessageVia(ctx context.Context, tunnelID [16]byte, to routing
 					payload2, err3 := n.sealAppMessage(t2, appMsg)
 					if err3 == nil {
 						sendErr = n.tunnelMgr.SendTunnelData(ctx, t2.ID, tunnel.TunnelKindApp, protocol.TunnelDirForward, payload2)
+						if sendErr == nil {
+							rec.RecoveryMs = float64(time.Since(rebuildStart).Microseconds()) / 1000.0
+						}
 					} else {
 						sendErr = err3
 					}

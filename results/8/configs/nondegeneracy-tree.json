@@ -1,0 +1,23 @@
+{
+  "scheme": "tree",
+  "n": 20,
+  "k": 4,
+  "alpha": 3,
+  "nodes_with_less_than_n_minus_1": 20,
+  "pct_less_than_n_minus_1": 100,
+  "full_catalog_nodes": 0,
+  "nodes_with_at_least_two_buckets": 20,
+  "pct_at_least_two_buckets": 100,
+  "avg_contacts": 8.65,
+  "avg_nonempty_buckets": 4.25,
+  "control_lookups_total": 30,
+  "control_lookups_unknown_target": 30,
+  "control_lookups_used_intermediate": 30,
+  "control_lookups_success": 30,
+  "criterion_no_full_catalog": true,
+  "criterion_lt_n_minus_1_80pct": true,
+  "criterion_buckets_ge_2_80pct": true,
+  "criterion_30_unknown_lookups": true,
+  "criterion_all_used_intermediate": true,
+  "verdict": "PASS"
+}

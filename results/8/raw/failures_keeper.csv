@@ -1,0 +1,11 @@
+run_id,run,key,killed_keeper,reader,acks_before,success,duration_ms
+stage8-20261218-145146-n20-k4-failures_keeper-001,1,2e057d64,1cc1a0b3,8b5c36f1,3,true,6
+stage8-20261218-145146-n20-k4-failures_keeper-002,2,d0b53e6b,fb2493b6,1ee970a2,3,true,5
+stage8-20261218-145146-n20-k4-failures_keeper-003,3,cf6d322b,d4097327,6ef00ea8,3,true,6
+stage8-20261218-145146-n20-k4-failures_keeper-004,4,cb398722,cbe421cc,4cbdc684,3,true,5
+stage8-20261218-145146-n20-k4-failures_keeper-005,5,b8d9f474,ff867811,2eb47b30,3,true,5
+stage8-20261218-145146-n20-k4-failures_keeper-006,6,5f9a7dbf,633e7884,e5a3c20e,3,true,5
+stage8-20261218-145146-n20-k4-failures_keeper-007,7,eda7bc80,fa9c6228,4ed25545,3,true,4
+stage8-20261218-145146-n20-k4-failures_keeper-008,8,0485ef07,07600474,452c4008,3,true,4
+stage8-20261218-145146-n20-k4-failures_keeper-009,9,bc293b37,ac8f629d,28f462a1,3,true,4
+stage8-20261218-145146-n20-k4-failures_keeper-010,10,1ad7cf3c,025d31eb,2d1e593d,3,true,3

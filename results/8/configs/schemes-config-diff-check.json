@@ -1,0 +1,28 @@
+{
+  "schemes": [
+    "star",
+    "ring",
+    "tree",
+    "multi-seed"
+  ],
+  "checked_fields": [
+    "node_id_bits",
+    "k_bucket_size",
+    "alpha",
+    "ttl_seconds",
+    "connect_timeout_ms",
+    "read_timeout_ms",
+    "ping_timeout_ms",
+    "write_timeout_ms",
+    "max_frame_payload",
+    "protocol_version",
+    "security_enabled",
+    "security_aead",
+    "tunnel_min_relays",
+    "tunnel_max_hops",
+    "tunnel_pool_size",
+    "network_size"
+  ],
+  "identical": true,
+  "diffs": null
+}

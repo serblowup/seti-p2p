@@ -1,0 +1,170 @@
+{
+  "stage": 8,
+  "experiment_id": "stage8-20261218-145146-n20-k4",
+  "started_at_utc": "2026-12-18T14:51:46Z",
+  "finished_at_utc": "2026-12-18T14:58:33Z",
+  "git_commit": "unknown",
+  "git_branch": "unknown",
+  "git_dirty": false,
+  "go_version": "go1.27.5-X:nodwarf5",
+  "goos": "linux",
+  "goarch": "amd64",
+  "seed": 20261217,
+  "time_base": "monotonic_ns",
+  "units": {
+    "drift": "pct",
+    "duration": "ms",
+    "goodput": "KiB/s",
+    "overhead": "ratio"
+  },
+  "n": 20,
+  "k": 4,
+  "alpha": 3,
+  "r": 3,
+  "tunnel_min_relays": 3,
+  "tunnel_max_hops": 5,
+  "tunnel_pool_size": 3,
+  "ttl_seconds": 180,
+  "timeouts_ms": {
+    "connect": 3000,
+    "file": 30000,
+    "ping": 5000,
+    "read": 5000,
+    "tunnel_ack": 3000,
+    "write": 5000
+  },
+  "bootstrap_schemes": [
+    "star",
+    "ring",
+    "tree",
+    "multi-seed"
+  ],
+  "netem_included": true,
+  "artifacts": [
+    {
+      "path": "raw/convergence.csv",
+      "rows": 20,
+      "sha256": "9b3d0cdc72f4f20c7593fe425196cd0d49bf38584252c184b131c5696681eb44"
+    },
+    {
+      "path": "raw/eclipse_lookup.csv",
+      "rows": 60,
+      "sha256": "f93306e97d9cca7b0262a2bbc67cbf51de0299911488ca16a117ce534259ffaa"
+    },
+    {
+      "path": "raw/failures_keeper.csv",
+      "rows": 10,
+      "sha256": "a3aad6486c01a8b82360b8c5bd8b51804091b7a79606ab899ddc23c2f67444ea"
+    },
+    {
+      "path": "raw/failures_lookup.csv",
+      "rows": 10,
+      "sha256": "c90fa68fe249ecbea19b4f6b95b33d5da9cf6442e602fd3ca0b7ebdb0684ae2c"
+    },
+    {
+      "path": "raw/failures_relay.csv",
+      "rows": 20,
+      "sha256": "a3e506d60f02550a95efc8469f5e38d8bbdd49a13f6b9c250b525b11f238e62c"
+    },
+    {
+      "path": "raw/files.csv",
+      "rows": 20,
+      "sha256": "4ebb6b2b06b4eda2aae78881673f8da41ab6a93f6290153d0806796701c76bad"
+    },
+    {
+      "path": "raw/lookups.csv",
+      "rows": 120,
+      "sha256": "9b9da452522048299b8c858d124e8381ca4e7d59e50bb5c4fa482b2da9c9e7ca"
+    },
+    {
+      "path": "raw/messages.csv",
+      "rows": 30,
+      "sha256": "dba0bc43595fa1da817d91a0eb0404bad03a6ea408730667e31af5bc16a8ee75"
+    },
+    {
+      "path": "raw/netem.csv",
+      "rows": 4,
+      "sha256": "546cb56c0948b032eef830a051de7fd6548aae55b40c22590d09db87a4f58c8b"
+    },
+    {
+      "path": "raw/relay_profile.csv",
+      "rows": 60,
+      "sha256": "21327b1fa0cb959b48f6818fcb4a8ad55252c15142c6968dda16b559f3ac3c73"
+    },
+    {
+      "path": "raw/sybil_bucket.csv",
+      "rows": 40,
+      "sha256": "77c30c8092b5f105fe1efdae2fd2882c1edf9380d31a0c835daded5e84fe0233"
+    },
+    {
+      "path": "configs/baseline.json",
+      "rows": 38,
+      "sha256": "8406b7bb84498fa7bda8044673f78f15449fcb0602f4aaff0f1b35d0dd7a916d"
+    },
+    {
+      "path": "configs/bootstrap-graph-multi-seed.json",
+      "rows": 156,
+      "sha256": "e4470025aca71f7d1ca6e5768bc35e09b9a8cde0cafa327fee1f2c14b05df6e7"
+    },
+    {
+      "path": "configs/bootstrap-graph-ring.json",
+      "rows": 140,
+      "sha256": "e53ebbc1677e1ec2a795590413c963671f954289089fc9696378a4b80d43b638"
+    },
+    {
+      "path": "configs/bootstrap-graph-star.json",
+      "rows": 140,
+      "sha256": "010fea34c6dec8b2b8e6fa6978a21b466602b5e5b24459c30d3d34a97ca73707"
+    },
+    {
+      "path": "configs/bootstrap-graph-tree.json",
+      "rows": 140,
+      "sha256": "07da13aa8ccccd1938317f1da6a2009348a7b565b8827afd1ccc918feacbc5d3"
+    },
+    {
+      "path": "configs/nondegeneracy-multi-seed.json",
+      "rows": 23,
+      "sha256": "3f9f8c0b11e6a09cb50e60fdedf6027d7527f359e4ab47807ed404559d52e948"
+    },
+    {
+      "path": "configs/nondegeneracy-ring.json",
+      "rows": 23,
+      "sha256": "0581ed58747cf25eddcf2fa0bcc96f92ceb97cff5d665e8424667b4df49c9d2d"
+    },
+    {
+      "path": "configs/nondegeneracy-star.json",
+      "rows": 23,
+      "sha256": "7635cb65dd6863c7d7992bc69a305f527bc3896d26c90cb39d2a908414df1fda"
+    },
+    {
+      "path": "configs/nondegeneracy-tree.json",
+      "rows": 23,
+      "sha256": "5b9efb90ecbd9a6610bfad5f36bd178fa611d945d7b2d260af4487b5d23769ed"
+    },
+    {
+      "path": "configs/relay-profile-random.json",
+      "rows": 38,
+      "sha256": "13ddc4a7a866dbec298ea2e992cccf2afab2dfe0d12cc2b72801a8e1ba4b175e"
+    },
+    {
+      "path": "configs/relay-profile-rating.json",
+      "rows": 38,
+      "sha256": "9aea5790671c21381992a8236fc92eb79144e75448f98a53eafae96b32f7e4be"
+    },
+    {
+      "path": "configs/schemes-config-diff-check.json",
+      "rows": 28,
+      "sha256": "8f8a8b29da284220eef965dea520d0d41854768a26addb2c4a8407b803d0591e"
+    },
+    {
+      "path": "configs/sybil-eclipse-off.json",
+      "rows": 38,
+      "sha256": "8406b7bb84498fa7bda8044673f78f15449fcb0602f4aaff0f1b35d0dd7a916d"
+    },
+    {
+      "path": "configs/sybil-eclipse-on.json",
+      "rows": 38,
+      "sha256": "ae36ec89f8a7b1ed4114a467ec2013ee246b1168b4366a147ba3f7e06b34dd60"
+    }
+  ]
+}

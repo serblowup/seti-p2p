@@ -110,7 +110,7 @@ var lookupLineRe = regexp.MustCompile(`lookup target=([0-9a-f]+) success=(true|f
 
 func main() {
 	var (
-		cmdName    = flag.String("cmd", "stand", "subcommand: stand, schemes, no-bootstrap, failures, files, relay-profile, sybil-eclipse")
+		cmdName    = flag.String("cmd", "stand", "subcommand: stand, schemes, no-bootstrap, failures, files, relay-profile, sybil-eclipse, stage8")
 		nodeBin    = flag.String("node-bin", "", "path to node binary")
 		scheme     = flag.String("scheme", "star", "bootstrap scheme: star, ring, tree, multi-seed")
 		schemesCSV = flag.String("schemes", "star,ring,tree,multi-seed", "comma-separated bootstrap schemes for schemes cmd")
@@ -121,6 +121,7 @@ func main() {
 		seeds      = flag.Int("seeds", 4, "seed count for multi-seed")
 		runs       = flag.Int("runs", 1, "number of convergence runs")
 		lookupRuns = flag.Int("lookup-runs", 30, "number of control lookups per scheme")
+		seedVal    = flag.Int64("seed", 20261217, "deterministic orchestrator PRNG seed")
 		outDir     = flag.String("out", "", "output run directory")
 		readyWait  = flag.Duration("ready-timeout", 60*time.Second, "per-node ready timeout")
 	)
@@ -133,7 +134,7 @@ func main() {
 			*nodeBin = filepath.Join("bin", "node")
 		}
 	}
-	if *cmdName == "stand" || *cmdName == "schemes" {
+	if *cmdName == "stand" || *cmdName == "schemes" || *cmdName == "stage8" {
 		if _, err := os.Stat(*nodeBin); err != nil {
 			fatalf("node binary not found at %s: %v", *nodeBin, err)
 		}
@@ -214,6 +215,21 @@ func main() {
 		}
 		if err := runSybilEclipseExperiment(*nodes, *kSize, *alpha, *lookupRuns, targetOut); err != nil {
 			fatalf("sybil-eclipse failed: %v", err)
+		}
+	case "stage8":
+		var list []string
+		for _, s := range strings.Split(*schemesCSV, ",") {
+			s = strings.TrimSpace(s)
+			if s != "" {
+				list = append(list, s)
+			}
+		}
+		targetOut := *outDir
+		if targetOut == filepath.Join("results", "6", runID) {
+			targetOut = filepath.Join("results", "8")
+		}
+		if err := runStage8Suite(*nodeBin, list, *nodes, *kSize, *alpha, *basePort, *seeds, *runs, *lookupRuns, *seedVal, targetOut, *readyWait); err != nil {
+			fatalf("stage8 failed: %v", err)
 		}
 	default:
 		fatalf("unknown cmd %q", *cmdName)
