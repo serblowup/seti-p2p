@@ -7,11 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"sync"
-	"time"
 	"seti-p2p/internal/protocol"
 	"seti-p2p/internal/routing"
 	"seti-p2p/internal/transport"
+	"sync"
+	"time"
 )
 
 var (

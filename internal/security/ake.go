@@ -8,9 +8,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"sync"
 	"seti-p2p/internal/identity"
 	"seti-p2p/internal/protocol"
+	"sync"
 )
 
 type HandshakeResult struct {

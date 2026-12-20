@@ -5,10 +5,10 @@ import (
 	"context"
 	"fmt"
 	"log"
-	"time"
 	"seti-p2p/internal/protocol"
 	"seti-p2p/internal/routing"
 	"seti-p2p/internal/tunnel"
+	"time"
 )
 
 func (n *Node) handleTunnelBuild(f *protocol.Frame) (*protocol.Frame, error) {

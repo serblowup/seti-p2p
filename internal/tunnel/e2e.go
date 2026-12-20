@@ -4,9 +4,9 @@ import (
 	"context"
 	"crypto/ed25519"
 	"errors"
-	"time"
 	"seti-p2p/internal/protocol"
 	"seti-p2p/internal/security"
+	"time"
 )
 
 const (

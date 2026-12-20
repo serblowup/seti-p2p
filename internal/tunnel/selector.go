@@ -13,12 +13,12 @@ import (
 type RejectReason string
 
 const (
-	RejectInitiator     RejectReason = "initiator"
-	RejectDestination   RejectReason = "destination"
-	RejectDuplicate     RejectReason = "duplicate"
-	RejectInactive      RejectReason = "inactive"
-	RejectSubnetClash   RejectReason = "subnet_clash"
-	RejectLowScore      RejectReason = "low_score"
+	RejectInitiator   RejectReason = "initiator"
+	RejectDestination RejectReason = "destination"
+	RejectDuplicate   RejectReason = "duplicate"
+	RejectInactive    RejectReason = "inactive"
+	RejectSubnetClash RejectReason = "subnet_clash"
+	RejectLowScore    RejectReason = "low_score"
 )
 
 type CandidateRejection struct {
@@ -27,9 +27,9 @@ type CandidateRejection struct {
 }
 
 type SelectorLog struct {
-	Mode       string              `json:"mode"`
-	Candidates int                 `json:"candidates"`
-	Accepted   [][]byte            `json:"accepted"`
+	Mode       string               `json:"mode"`
+	Candidates int                  `json:"candidates"`
+	Accepted   [][]byte             `json:"accepted"`
 	Rejected   []CandidateRejection `json:"rejected"`
 }
 

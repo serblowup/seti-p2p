@@ -17,23 +17,23 @@ type Contact struct {
 }
 
 type Config struct {
-	StateDir      string    `json:"state_dir"`
-	ListenHost    string    `json:"listen_host"`
+	StateDir   string `json:"state_dir"`
+	ListenHost string `json:"listen_host"`
 	// AdvertiseHost overrides the host advertised in SelfContact (useful in Docker networks where ListenHost is 0.0.0.0).
-	AdvertiseHost string    `json:"advertise_host,omitempty"`
-	ListenPort    uint16    `json:"listen_port"`
-	BootstrapPeers []Contact `json:"bootstrap_peers"`
-	NodeIDBits    int       `json:"node_id_bits"`
-	KBucketSize   int       `json:"k_bucket_size"`
-	Alpha         int       `json:"alpha"`
-	ConnectTimeoutMs int    `json:"connect_timeout_ms"`
-	ReadTimeoutMs    int    `json:"read_timeout_ms"`
-	PingTimeoutMs    int    `json:"ping_timeout_ms"`
-	WriteTimeoutMs   int    `json:"write_timeout_ms"`
-	MaxFramePayload  int    `json:"max_frame_payload"`
-	ProtocolVersion  uint8  `json:"protocol_version"`
-	LogLevel         string `json:"log_level"`
-	TTLSeconds       int    `json:"ttl_seconds"`
+	AdvertiseHost    string    `json:"advertise_host,omitempty"`
+	ListenPort       uint16    `json:"listen_port"`
+	BootstrapPeers   []Contact `json:"bootstrap_peers"`
+	NodeIDBits       int       `json:"node_id_bits"`
+	KBucketSize      int       `json:"k_bucket_size"`
+	Alpha            int       `json:"alpha"`
+	ConnectTimeoutMs int       `json:"connect_timeout_ms"`
+	ReadTimeoutMs    int       `json:"read_timeout_ms"`
+	PingTimeoutMs    int       `json:"ping_timeout_ms"`
+	WriteTimeoutMs   int       `json:"write_timeout_ms"`
+	MaxFramePayload  int       `json:"max_frame_payload"`
+	ProtocolVersion  uint8     `json:"protocol_version"`
+	LogLevel         string    `json:"log_level"`
+	TTLSeconds       int       `json:"ttl_seconds"`
 
 	SecurityEnabled       bool   `json:"security_enabled"`
 	SecurityAEAD          string `json:"security_aead"`
@@ -66,25 +66,25 @@ type Config struct {
 
 func Default() Config {
 	return Config{
-		ListenHost:            "127.0.0.1",
-		NodeIDBits:            256,
-		KBucketSize:           4,
-		Alpha:                 3,
-		ConnectTimeoutMs:      3000,
-		ReadTimeoutMs:         5000,
-		PingTimeoutMs:         5000,
-		WriteTimeoutMs:        5000,
-		MaxFramePayload:       65536,
-		ProtocolVersion:       1,
-		LogLevel:              "INFO",
-		TTLSeconds:            180,
-		SecurityEnabled:       true,
-		SecurityAEAD:          "aes-gcm",
-		SecuritySessionReplay: 1024,
-		TunnelMinRelays:       3,
-		TunnelMaxHops:         5,
-		TunnelTTLSeconds:      120,
-		TunnelAckTimeoutMs:    3000,
+		ListenHost:             "127.0.0.1",
+		NodeIDBits:             256,
+		KBucketSize:            4,
+		Alpha:                  3,
+		ConnectTimeoutMs:       3000,
+		ReadTimeoutMs:          5000,
+		PingTimeoutMs:          5000,
+		WriteTimeoutMs:         5000,
+		MaxFramePayload:        65536,
+		ProtocolVersion:        1,
+		LogLevel:               "INFO",
+		TTLSeconds:             180,
+		SecurityEnabled:        true,
+		SecurityAEAD:           "aes-gcm",
+		SecuritySessionReplay:  1024,
+		TunnelMinRelays:        3,
+		TunnelMaxHops:          5,
+		TunnelTTLSeconds:       120,
+		TunnelAckTimeoutMs:     3000,
 		TunnelPoolSize:         3,
 		TunnelDegradeThreshold: 2,
 		ResultsDir:             "results",

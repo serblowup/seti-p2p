@@ -9,13 +9,13 @@ import (
 	"log"
 	"os"
 	"path/filepath"
-	"sync"
-	"time"
 	"seti-p2p/internal/protocol"
 	"seti-p2p/internal/routing"
 	"seti-p2p/internal/security"
 	"seti-p2p/internal/transport"
 	"seti-p2p/internal/tunnel"
+	"sync"
+	"time"
 )
 
 type NodeTunnelState struct {
