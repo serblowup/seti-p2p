@@ -1,0 +1,16 @@
+tests: pass=288 fail=0 skip=0
+skip  seti-p2p/cmd/node                    0.000s
+skip  seti-p2p/cmd/stand                   0.000s
+skip  seti-p2p/internal/config             0.000s
+skip  seti-p2p/internal/dht                0.000s
+skip  seti-p2p/internal/identity           0.000s
+skip  seti-p2p/internal/netutil            0.000s
+skip  seti-p2p/internal/node               0.000s
+pass  seti-p2p/internal/protocol           0.003s
+skip  seti-p2p/internal/routing            0.000s
+pass  seti-p2p/internal/security           0.004s
+skip  seti-p2p/internal/store              0.000s
+skip  seti-p2p/internal/transport          0.000s
+skip  seti-p2p/internal/tunnel             0.000s
+pass  seti-p2p/tests/integration           51.681s
+pass  seti-p2p/tests/unit                  4.179s

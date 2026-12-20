@@ -1,0 +1,5 @@
+stage=6 failures (N=20, K=4, alpha=3, reps=2)
+keeper_failure:           2/2 success (median=5.0ms mean=5.0ms)
+lookup_candidate_failure: 2/2 success (median=4.0ms mean=4.0ms)
+relay_failure:            2/2 success (median=25.0ms mean=25.0ms)
+artifacts: results/9/acceptance-20261220-160046/failures

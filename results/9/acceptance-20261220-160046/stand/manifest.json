@@ -1,0 +1,29 @@
+{
+  "stage": 6,
+  "command": "stand",
+  "run_id": "run-20261220-160047-star-n20",
+  "started_at": "2026-12-20T16:00:47Z",
+  "time_base": "UTC / monotonic duration_ms",
+  "go_version": "go1.27.5-X:nodwarf5",
+  "goos": "linux",
+  "goarch": "amd64",
+  "scheme": "star",
+  "n": 20,
+  "k": 4,
+  "alpha": 3,
+  "r": 3,
+  "ttl_seconds": 180,
+  "base_port": 19101,
+  "seeds": 4,
+  "timeouts_ms": {
+    "connect": 3000,
+    "ping": 5000,
+    "read": 5000,
+    "write": 5000
+  },
+  "convergence_criteria": {
+    "max_contacts_drift": "10%",
+    "min_consecutive_rounds": "2",
+    "min_round_lookup_success": "95%"
+  }
+}

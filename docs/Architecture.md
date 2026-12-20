@@ -1,7 +1,7 @@
 # Архитектура seti-p2p
 
 **Документ:** описание архитектуры узла оверлейной P2P-сети и принятых
-инженерных решений на этапах 1–7 курсовой работы.
+инженерных решений на этапах 1–9 курсовой работы.
 
 ---
 
@@ -10,7 +10,7 @@
 ### 1.1. Что реализовано
 
 `seti-p2p` — узел децентрализованной оверлейной P2P-сети поверх TCP/IP.
-На этапах 1–7 реализованы:
+На этапах 1–9 реализованы:
 
 - TCP-сервер и клиент с собственным кадрированием;
 - строгая JSON-сериализация payload;
@@ -88,13 +88,26 @@
   (`cmd/stand/stage7_profile.go`), квота подсети `SetMaxPerSubnet` в
   `RoutingTable`, независимые пути `LookupDisjointPaths` в `dht.Lookup`
   (`cmd/stand/stage7_sybil.go`) и полная регрессия
-  (`scripts/stage7_regression.sh`).
+  (`scripts/stage7_regression.sh`);
+- **этап 8:** сводный оркестратор экспериментов (`cmd/stand/stage8_suite.go`,
+  `scripts/stage8_run.sh`), `results/8/manifest.json` с `sha256`,
+  автоматическая статистическая обработка и 6 графиков
+  (`scripts/stage8_analyze.py`, `requirements-analysis.txt`,
+  `results/8/tables/`, `results/8/charts/`);
+- **этап 9:** приёмочный конвейер и чистая репетиция
+  (`scripts/acceptance.sh`, `scripts/run_all_tests.sh`,
+  `.github/workflows/ci.yml`), архив воспроизводимости
+  (`scripts/make_release_bundle.sh`, `results/9/SHA256SUMS.txt`,
+  `results/9/release-manifest.json`), руководство пользователя
+  (`USERGUIDE.md`), паспорт реализации (`PASSPORT.md`), декларация ИИ
+  (`AI-DECLARATION.md`), матрица прослеживаемости
+  (`docs/Traceability matrix.md`) и параметризуемый раннер возмущений
+  (`cmd/stand/perturb.go`, `experiments/`).
 
 ### 1.2. Что не реализовано (границы этапов)
 
-На этапах 1–7 **не реализованы**:
+На этапах 1–9 **не реализованы**:
 
-- сводная статистическая обработка и графики (этап 8);
 - защита от распределённой Sybil-атаки со множеством независимых подсетей;
 - глобальная согласованность записей (quorum, vector clock, anti-entropy);
 - NAT traversal.
@@ -136,12 +149,17 @@ seti-p2p/
 │   │                         # send-message-to, require-e2e,
 │   │                         # send-file, send-file-to
 │   └── stand/
-│       ├── main.go           # оркестратор стенда этапов 6–7
+│       ├── main.go           # оркестратор стенда этапов 6–9
 │       ├── schemes.go        # сравнение 4 bootstrap-схем (этап 6)
 │       ├── nobootstrap_failures.go # работа без bootstrap и инъекции отказов
 │       ├── stage7_files.go   # замеры передачи файлов поверх E2E (этап 7)
 │       ├── stage7_profile.go # сравнение random vs rating (этап 7)
-│       └── stage7_sybil.go   # сценарии Sybil/Eclipse (этап 7)
+│       ├── stage7_sybil.go   # сценарии Sybil/Eclipse (этап 7)
+│       ├── stage8_suite.go   # сводный сбор сырых данных и manifest.json (этап 8)
+│       └── perturb.go        # параметризуемые возмущения к защите (этап 9)
+├── experiments/
+│   ├── menu.sh               # раннер 16 пунктов «Меню возмущений»
+│   └── experiments.md        # команды и параметры варьирования
 ├── docs/
 │   ├── Architecture.md       # этот документ
 │   ├── Protocol.md           # спецификация протокола
@@ -150,6 +168,9 @@ seti-p2p/
 │   ├── Threat model.md       # модель угроз (этапы 1–7)
 │   ├── Serialization comparison.md
 │   ├── Stage 7 experiment plan.md # план расширений и гипотезы (этап 7)
+│   ├── Stage 8 experiment plan.md # план сводного исследования (этап 8)
+│   ├── Stage 8 results.md    # сводная интерпретация результатов (этап 8)
+│   ├── Traceability matrix.md # матрица прослеживаемости E1-1…E9-7 (этап 9)
 │   └── sprints/
 │       ├── 1.md
 │       ├── 2.md
@@ -157,7 +178,9 @@ seti-p2p/
 │       ├── 4.md
 │       ├── 5.md
 │       ├── 6.md
-│       └── 7.md
+│       ├── 7.md
+│       ├── 8.md
+│       └── 9.md
 ├── internal/
 │   ├── config/               # парсинг конфигурации + env + Validate
 │   │                         # (вкл. tunnel_*, file_*, sybil_*, lookup_disjoint_paths)
@@ -198,7 +221,15 @@ seti-p2p/
 │   ├── stage6_run.sh              # оркестратор прогонов этапов 6–7
 │   ├── underlay_experiment.sh     # ограниченный underlay на 3 Docker-сетях (этап 7)
 │   ├── netem_experiment.sh        # 4 профиля tc/netem с trap очистки (этап 7)
-│   └── stage7_regression.sh       # полная регрессия (этап 7)
+│   ├── stage7_regression.sh       # полная регрессия (этап 7)
+│   ├── stage8_run.sh              # сводный прогон и анализ (этап 8)
+│   ├── stage8_analyze.py          # статистика, таблицы и графики (этап 8)
+│   ├── run_all_tests.sh           # единый прогон тестов и проверок (этап 9)
+│   ├── acceptance.sh              # приёмочная репетиция (этап 9)
+│   └── make_release_bundle.sh     # SHA256SUMS и release-manifest (этап 9)
+├── .github/
+│   └── workflows/
+│       └── ci.yml                 # GitHub Actions CI (этап 9)
 ├── results/
 │   ├── 1/                   # serialization-sizes.txt, serialization-bench.txt
 │   ├── 2/                   # <scheme>-lookups.*, bootstrap-schemes/
@@ -207,11 +238,21 @@ seti-p2p/
 │   ├── 5/                   # tunnel-recovery.*, tunnel-pool.*, rating-*.jsonl,
 │   │                        # selector-log.jsonl, tunnel-relay.pcap, tunnel-pcap.*
 │   ├── 6/                   # manifest.json, run-*/, schemes/, no-bootstrap/, failures/
-│   └── 7/                   # files/, underlay/, netem/, relay-profile/,
-│                            # sybil-eclipse/, regression-report.json, regression-summary.txt
+│   ├── 7/                   # files/, underlay/, netem/, relay-profile/,
+│   │                        # sybil-eclipse/, regression-report.json, regression-summary.txt
+│   ├── 8/                   # manifest.json, configs/, raw/, tables/, charts/
+│   └── 9/                   # test-report.json, test-summary.txt, acceptance-*/,
+│                            # SHA256SUMS.txt, release-manifest.json
 ├── Dockerfile
 ├── docker-compose.yml            # 20 узлов node-01..node-20 (этап 6)
 ├── docker-compose.underlay.yml   # 3 изолированные сети + 2 шлюза (этап 7)
+├── requirements-analysis.txt     # зависимости анализа (этап 8)
+├── USERGUIDE.md                  # руководство пользователя (этап 9)
+├── PASSPORT.md                   # паспорт реализации (этап 9)
+├── AI-DECLARATION.md             # декларация использования ИИ (этап 9)
+├── README.md
+├── go.mod
+├── go.sum
 └── tests/
     ├── unit/                 # кадр, config, config_stage7, identity, bucket, payload,
     │                         # negative, negative_post_ake, rpc_timeout,

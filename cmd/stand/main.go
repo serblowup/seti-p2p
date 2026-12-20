@@ -110,20 +110,32 @@ var lookupLineRe = regexp.MustCompile(`lookup target=([0-9a-f]+) success=(true|f
 
 func main() {
 	var (
-		cmdName    = flag.String("cmd", "stand", "subcommand: stand, schemes, no-bootstrap, failures, files, relay-profile, sybil-eclipse, stage8")
-		nodeBin    = flag.String("node-bin", "", "path to node binary")
-		scheme     = flag.String("scheme", "star", "bootstrap scheme: star, ring, tree, multi-seed")
-		schemesCSV = flag.String("schemes", "star,ring,tree,multi-seed", "comma-separated bootstrap schemes for schemes cmd")
-		nodes      = flag.Int("nodes", 20, "number of logical nodes")
-		kSize      = flag.Int("k", 4, "k_bucket_size")
-		alpha      = flag.Int("alpha", 3, "alpha")
-		basePort   = flag.Int("base-port", 19101, "starting TCP port")
-		seeds      = flag.Int("seeds", 4, "seed count for multi-seed")
-		runs       = flag.Int("runs", 1, "number of convergence runs")
-		lookupRuns = flag.Int("lookup-runs", 30, "number of control lookups per scheme")
-		seedVal    = flag.Int64("seed", 20261217, "deterministic orchestrator PRNG seed")
-		outDir     = flag.String("out", "", "output run directory")
-		readyWait  = flag.Duration("ready-timeout", 60*time.Second, "per-node ready timeout")
+		cmdName       = flag.String("cmd", "stand", "subcommand: stand, schemes, no-bootstrap, failures, files, relay-profile, sybil-eclipse, stage8, perturb")
+		nodeBin       = flag.String("node-bin", "", "path to node binary")
+		scheme        = flag.String("scheme", "star", "bootstrap scheme: star, ring, tree, multi-seed")
+		schemesCSV    = flag.String("schemes", "star,ring,tree,multi-seed", "comma-separated bootstrap schemes for schemes cmd")
+		nodes         = flag.Int("nodes", 20, "number of logical nodes")
+		kSize         = flag.Int("k", 4, "k_bucket_size")
+		alpha         = flag.Int("alpha", 3, "alpha")
+		basePort      = flag.Int("base-port", 19101, "starting TCP port")
+		seeds         = flag.Int("seeds", 4, "seed count for multi-seed")
+		runs          = flag.Int("runs", 1, "number of convergence runs")
+		lookupRuns    = flag.Int("lookup-runs", 30, "number of control lookups per scheme")
+		seedVal       = flag.Int64("seed", 20261217, "deterministic orchestrator PRNG seed")
+		outDir        = flag.String("out", "", "output run directory")
+		readyWait     = flag.Duration("ready-timeout", 60*time.Second, "per-node ready timeout")
+		perturbCase   = flag.Int("case", 1, "defense perturbation menu item (1..16)")
+		perturbAlias  = flag.String("alias", "defense-key", "alias for menu item 1")
+		perturbMsg    = flag.String("msg", "defense-demo-message", "message text for menu items 2, 9, 10, 11")
+		perturbSize   = flag.Int("msg-size", 40000, "large message size for menu item 2")
+		perturbTarget = flag.String("target", "", "hex target NodeID or 'missing' for menu item 3")
+		killCount     = flag.Int("kill-count", 1, "keepers to stop for menu item 8 (1..3)")
+		relayPos      = flag.String("relay-pos", "last", "relay position to stop for menu item 9 (first|middle|last)")
+		minRelays     = flag.Int("min-relays", 3, "tunnel_min_relays for menu item 11")
+		maxHops       = flag.Int("max-hops", 5, "tunnel_max_hops for menu item 11")
+		ttlSec        = flag.Int("ttl", 180, "ttl_seconds for menu item 15")
+		pingMs        = flag.Int("ping-timeout-ms", 5000, "ping_timeout_ms for menu item 5")
+		readMs        = flag.Int("read-timeout-ms", 5000, "read_timeout_ms for menu item 5")
 	)
 	flag.Parse()
 
@@ -230,6 +242,26 @@ func main() {
 		}
 		if err := runStage8Suite(*nodeBin, list, *nodes, *kSize, *alpha, *basePort, *seeds, *runs, *lookupRuns, *seedVal, targetOut, *readyWait); err != nil {
 			fatalf("stage8 failed: %v", err)
+		}
+	case "perturb":
+		if err := runPerturb(perturbOpts{
+			CaseNum:       *perturbCase,
+			Nodes:         *nodes,
+			K:             *kSize,
+			Alpha:         *alpha,
+			Alias:         *perturbAlias,
+			Msg:           *perturbMsg,
+			MsgSize:       *perturbSize,
+			TargetHex:     *perturbTarget,
+			KillCount:     *killCount,
+			RelayPos:      *relayPos,
+			MinRelays:     *minRelays,
+			MaxHops:       *maxHops,
+			TTLSec:        *ttlSec,
+			PingTimeoutMs: *pingMs,
+			ReadTimeoutMs: *readMs,
+		}); err != nil {
+			fatalf("perturb failed: %v", err)
 		}
 	default:
 		fatalf("unknown cmd %q", *cmdName)

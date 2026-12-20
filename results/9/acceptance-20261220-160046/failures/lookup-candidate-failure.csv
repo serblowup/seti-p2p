@@ -1,0 +1,3 @@
+run,initiator,target,killed_candidate,timeouts,rpcs,iters,success,duration_ms
+1,c3289c21,59f8ee8f,71b583aa,1,9,3,true,5
+2,5c29b3f7,2cbd483b,20abe23c,1,6,2,true,3

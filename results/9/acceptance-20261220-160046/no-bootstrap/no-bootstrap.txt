@@ -1,0 +1,4 @@
+no-bootstrap (N=20, K=4, alpha=3, seed=b481c538 stopped)
+FIND_NODE:  10/10 successful
+FIND_VALUE: 10/10 successful
+artifacts: results/9/acceptance-20261220-160046/no-bootstrap

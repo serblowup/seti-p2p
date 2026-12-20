@@ -1,0 +1,9 @@
+Acceptance Rehearsal Summary (2026-12-20T16:01:15Z)
+Network: N=20, K=4, ALPHA=3, scheme=star
+Cold start & convergence:    PASS
+No-bootstrap FIND_NODE:      10/10
+No-bootstrap FIND_VALUE:     10/10
+Keeper failure (R=3):        2/2
+Lookup candidate failure:    2/2
+Relay failure recovery:      2/2 (direct_fallback=False)
+OVERALL VERDICT:             PASS

@@ -1,0 +1,35 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.27"
+          cache: true
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install analysis dependencies
+        run: python3 -m pip install --upgrade pip && python3 -m pip install -r requirements-analysis.txt
+
+      - name: Run formatting, static analysis, secret check and full test suite
+        run: bash ./scripts/run_all_tests.sh
+
+      - name: Upload machine-readable test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-reports
+          path: |
+            results/9/test-report.json
+            results/9/test-summary.txt

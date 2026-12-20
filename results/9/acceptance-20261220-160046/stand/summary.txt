@@ -1,0 +1,4 @@
+stage=6 cmd=stand run_id=run-20261220-160047-star-n20 scheme=star n=20 k=4 alpha=3
+runs=1 converged=1/1
+last_run: unique_node_ids=20/20 keys_present=20/20 round1=100.0% round2=100.0% contacts=223->232 drift=4.04% duration=15027ms
+artifacts: results/9/acceptance-20261220-160046/stand

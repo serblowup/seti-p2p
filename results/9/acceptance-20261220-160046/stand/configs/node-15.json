@@ -1,0 +1,35 @@
+{
+  "state_dir": "/tmp/seti-stage6-stand-1474931203/node-15",
+  "listen_host": "127.0.0.1",
+  "listen_port": 19115,
+  "bootstrap_peers": [
+    {
+      "node_id": "c5199a63bfd8dceb0ca1802c4a54b1ef5deb0017050f24ca5d5784e12147e4f2",
+      "host": "127.0.0.1",
+      "port": 19101
+    }
+  ],
+  "node_id_bits": 256,
+  "k_bucket_size": 4,
+  "alpha": 3,
+  "connect_timeout_ms": 3000,
+  "read_timeout_ms": 5000,
+  "ping_timeout_ms": 5000,
+  "write_timeout_ms": 5000,
+  "max_frame_payload": 65536,
+  "protocol_version": 1,
+  "log_level": "INFO",
+  "ttl_seconds": 180,
+  "security_enabled": true,
+  "security_aead": "aes-gcm",
+  "security_session_replay_lru": 1024,
+  "tunnel_min_relays": 3,
+  "tunnel_max_hops": 5,
+  "tunnel_ttl_seconds": 120,
+  "tunnel_ack_timeout_ms": 3000,
+  "tunnel_relay_rating_enabled": false,
+  "tunnel_subnet_diversity": false,
+  "tunnel_pool_size": 3,
+  "tunnel_degrade_threshold": 2,
+  "network_size": 20
+}

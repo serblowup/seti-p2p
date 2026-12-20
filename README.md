@@ -8,7 +8,7 @@
 
 **Курсовая работа:** «Защищённая оверлейная сеть передачи данных на
 основе пиринговых протоколов».
-**Текущий статус:** этапы 1–8 завершены (транспорт, кадрирование,
+**Текущий статус:** этапы 1–9 завершены (транспорт, кадрирование,
 идентичность, Kademlia DHT, bootstrap, `PING`, `FIND_NODE`, `STORE`,
 `FIND_VALUE`, подписанные `NodeRecord`, репликация `R = 3`, TTL,
 переопубликование, псевдонимы, собственный AKE, `SecureConn`,
@@ -17,7 +17,8 @@ replay-защита, туннельная ретрансляция через 3 
 пул туннелей, автоматическое восстановление, масштабированный стенд
 `N = 20–21, K = 4`, ограниченный underlay, `tc/netem`, профилирование
 ретрансляторов, контрмеры Sybil/Eclipse, сводные экспериментальные серии
-с `manifest.json`, статистическая обработка и графики).
+с `manifest.json`, статистика, графики, комплект документации, CI,
+репетиция чистого запуска и архив воспроизводимости).
 **Уровень:** продвинутый (`N = 20`, `K = 4`, `R = 3`, четыре
 bootstrap-схемы, собственный AKE на Ed25519/X25519/HKDF-SHA-256/AES-256-GCM,
 туннель из 3 ретрансляторов + пул из 3 туннелей).
@@ -266,7 +267,26 @@ go test ./tests/integration/ -v | grep -c '^--- PASS'
 
 ---
 
-## 4. Быстрый старт
+## 4. Быстрый старт и главная приёмочная последовательность (ТЗ §19, §23)
+
+### Главная приёмочная команда (чистый запуск)
+
+Одна последовательность команд, которая на чистой среде собирает проект,
+запускает сеть `N = 20, K = 4, ALPHA = 3`, проверяет операционную
+сходимость и невырожденность DHT, выполняет многопереходный `FIND_NODE`,
+`STORE`/`FIND_VALUE` после отказа хранителя, защищённую E2E-доставку
+через 3 ретранслятора, инъекцию отказа активного ретранслятора и
+автоматическое восстановление, сохраняя результаты в **новый** каталог
+`results/9/acceptance-<timestamp>/`:
+
+```bash
+git clone https://github.com/serblowup/seti-p2p
+cd seti-p2p
+./scripts/run_all_tests.sh
+./scripts/acceptance.sh
+```
+
+### Короткое интерактивное демо (5 узлов)
 
 Запустить сеть из 5 узлов по схеме `star` и выполнить контрольный
 lookup:
@@ -686,7 +706,11 @@ seti-p2p/
 │       ├── stage7_files.go
 │       ├── stage7_profile.go
 │       ├── stage7_sybil.go
-│       └── stage8_suite.go
+│       ├── stage8_suite.go
+│       └── perturb.go
+├── experiments/
+│   ├── menu.sh
+│   └── experiments.md
 ├── docs/
 │   ├── Architecture.md
 │   ├── Protocol.md
@@ -697,6 +721,7 @@ seti-p2p/
 │   ├── Stage 7 experiment plan.md
 │   ├── Stage 8 experiment plan.md
 │   ├── Stage 8 results.md
+│   ├── Traceability matrix.md
 │   └── sprints/
 │       ├── 1.md
 │       ├── 2.md
@@ -705,7 +730,8 @@ seti-p2p/
 │       ├── 5.md
 │       ├── 6.md
 │       ├── 7.md
-│       └── 8.md
+│       ├── 8.md
+│       └── 9.md
 ├── internal/
 │   ├── config/
 │   ├── identity/
@@ -734,7 +760,13 @@ seti-p2p/
 │   ├── netem_experiment.sh
 │   ├── stage7_regression.sh
 │   ├── stage8_run.sh
-│   └── stage8_analyze.py
+│   ├── stage8_analyze.py
+│   ├── run_all_tests.sh
+│   ├── acceptance.sh
+│   └── make_release_bundle.sh
+├── .github/
+│   └── workflows/
+│       └── ci.yml
 ├── results/
 │   ├── 1/
 │   │   ├── serialization-bench.txt
@@ -794,12 +826,18 @@ seti-p2p/
 │   │   ├── sybil-eclipse/
 │   │   ├── regression-report.json
 │   │   └── regression-summary.txt
-│   └── 8/
-│       ├── manifest.json
-│       ├── configs/
-│       ├── raw/
-│       ├── tables/
-│       └── charts/
+│   ├── 8/
+│   │   ├── manifest.json
+│   │   ├── configs/
+│   │   ├── raw/
+│   │   ├── tables/
+│   │   └── charts/
+│   └── 9/
+│       ├── test-report.json
+│       ├── test-summary.txt
+│       ├── acceptance-*/
+│       ├── SHA256SUMS.txt
+│       └── release-manifest.json
 ├── tests/
 │   ├── unit/
 │   │   ├── ake_test.go
@@ -848,9 +886,13 @@ seti-p2p/
 ├── Dockerfile
 ├── docker-compose.yml
 ├── docker-compose.underlay.yml
+├── requirements-analysis.txt
 ├── .gitignore
 ├── go.mod
 ├── go.sum
+├── USERGUIDE.md
+├── PASSPORT.md
+├── AI-DECLARATION.md
 └── README.md
 ```
 
@@ -991,6 +1033,12 @@ go test ./... -count=1
 ---
 
 ## 11. Документация
+
+- **`USERGUIDE.md`** — руководство пользователя: требования, сборка,
+  запуск узлов, полный справочник CLI-флагов и `SETI_*`, триггер
+  `lookup.trigger`, типовые сценарии и диагностика ошибок.
+- **`docs/Traceability matrix.md`** — матрица прослеживаемости
+  «требование ТЗ / чек-листа — код — тест — артефакт результата».
 
 - **`docs/Architecture.md`** — модульная структура, слои, ключевые
   инженерные решения, ограничения, задел на этап 5.
@@ -1279,8 +1327,8 @@ NODES=5 K=3 SCHEME=star RUNS=3 KILL_REPLICA=0 ./scripts/store_experiment.sh
 
 ## 20. Дальнейшие этапы
 
-- **Этапы 9–10.** Финальная документация/CI, репетиция чистого запуска
-  в чистой среде и защита.
+- **Этап 10.** Финальная защита: живая демонстрация из чистого клона по
+  тегу `v1.0-final`, ответы на вопросы и меню возмущений.
 
 Архитектура готова к этим расширениям без переписывания базовых
 модулей.

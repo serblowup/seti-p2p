@@ -1,0 +1,16 @@
+{
+  "timestamp_utc": "2026-12-20T16:01:15Z",
+  "out_dir": "results/9/acceptance-20261220-160046",
+  "n": 20,
+  "k": 4,
+  "alpha": 3,
+  "scheme": "star",
+  "convergence_ok": true,
+  "no_bootstrap_find_node": "10/10",
+  "no_bootstrap_find_value": "10/10",
+  "keeper_failure": "2/2",
+  "lookup_candidate_failure": "2/2",
+  "relay_failure_recovery": "2/2",
+  "direct_fallback_used": false,
+  "verdict": "PASS"
+}
